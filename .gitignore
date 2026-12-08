@@ -1,0 +1,5 @@
+/simplefin-go
+/dist/
+*.bak
+*.simplefin-go.tmp
+coverage.out

@@ -1,0 +1,169 @@
+# simplefin-go
+
+A command-line client for [SimpleFIN Bridge](https://beta-bridge.simplefin.org) that
+keeps plain-text accounting journals up to date and exports common financial formats.
+
+- **PTA sync**: Beancount, hledger, Ledger. It appends only new transactions, upgrades
+  pending entries in place when they post, offers to link hand-entered duplicates, and
+  categorizes with rules, transfer pairing and your journal's own history.
+- **Exports**: OFX 1.02 (SGML), OFX 2.2 (XML), QFX (Quicken), QIF, CSV/TSV, JSON
+  (normalized or SimpleFIN's raw JSON), and stateless Beancount/hledger/Ledger output.
+- **No config files to edit**: a setup wizard plus `config`, `account` and `rule`
+  commands. Per-account sync settings live as metadata on the account directives in
+  *your* journal, and the tool writes them for you after showing a diff.
+- **Gentle on the API**: a local SQLite cache, a request counter that respects
+  SimpleFIN's ~24 requests/day, and 45-day request windows (SimpleFIN caps requests at 90 days and recommends 45).
+- Credentials are stored in the OS keychain (macOS Keychain, Secret Service, Windows
+  Credential Manager), with a `0600` file as fallback.
+
+## Install
+
+```sh
+go install github.com/rmwarriner/simplefin-go/cmd/simplefin-go@latest
+```
+
+Prebuilt binaries for macOS, Linux, Windows and FreeBSD are attached to each
+[release](https://github.com/rmwarriner/simplefin-go/releases). A Homebrew tap is
+planned (see [docs/RELEASING.md](docs/RELEASING.md)).
+
+## Quick start
+
+```sh
+simplefin-go setup            # paste a setup token, pick your journal, map accounts
+simplefin-go sync --dry-run   # preview
+simplefin-go sync             # append to your journal (diff + confirm, FILE.bak kept)
+```
+
+Exports:
+
+```sh
+simplefin-go export -f qfx --account Checking --since 2026-11-01 -o checking.qfx
+simplefin-go export -f ofx2 -o all.ofx
+simplefin-go export -f qif --since 30d
+simplefin-go export -f csv --columns date,payee,amount,status --date-format 01/02/2006 --pending
+simplefin-go export -f json-raw            # SimpleFIN's own JSON
+```
+
+## How PTA sync works
+
+### Account metadata
+
+Setup (or `account map` / `account set`) writes `simplefin-*` metadata onto your
+account directives:
+
+```beancount
+2026-01-01 open Assets:Bank:Checking USD
+  simplefin-id: "ACT-8f2c…"
+  simplefin-pending: TRUE
+  simplefin-date: "transacted"
+  simplefin-balance: TRUE
+```
+
+```hledger
+account Assets:Bank:Checking
+    ; simplefin-id: ACT-8f2c…
+    ; simplefin-pending: true
+```
+
+```ledger
+account Assets:Bank:Checking
+    ; simplefin-id: ACT-8f2c…
+    ; simplefin-contra: Expenses:Unknown
+```
+
+| Key | Values | Default | Meaning |
+|---|---|---|---|
+| `simplefin-id` | SimpleFIN account ID | (required) | Maps the account |
+| `simplefin-pending` | true / false | false | Include pending transactions (flag `!`) |
+| `simplefin-date` | posted / transacted | posted | Which date entries use |
+| `simplefin-contra` | account | `Expenses:Uncategorized` | Fallback contra account |
+| `simplefin-balance` | true / false | false | Emit balance assertions |
+| `simplefin-payee` | payee / description / memo | payee | Payee source |
+| `simplefin-payee-clean` | regex | none | Text removed from payees |
+| `simplefin-start` | YYYY-MM-DD | open date | Ignore earlier transactions |
+
+Change them with `simplefin-go account set Checking pending=true date=transacted`.
+
+### Imported transactions
+
+Every imported posting carries its SimpleFIN ID, so later runs never duplicate it:
+
+```beancount
+2026-12-01 * "Whole Foods" "WHOLE FOODS #123"
+  Assets:Bank:Checking                              -45.10 USD
+    simplefin-txn: "ACT-8f2c…/TRN-91a…"
+  Expenses:Groceries
+```
+
+- **Pending → posted**: pending entries are written with `!`. When the bank posts
+  them, the flag becomes `*`, and the date and amount are updated. Banks often give
+  the posted transaction a new ID; that case is matched by account, amount (±25%) and
+  date. Pending entries that disappear are reported for review, never deleted.
+- **Hand-entered duplicates**: an existing entry on the same account with the same
+  amount within `fuzzy_days` (default 4) is offered for linking. Linking adds the
+  `simplefin-txn` ID to your entry instead of importing a copy. Non-interactive runs
+  skip and report these.
+- **Categorization**, in order:
+  1. `rule` matches
+  2. transfers between your own mapped accounts (opposite amounts within
+     `transfer_days`), booked to the clearing account (`Assets:Clearing:Transfers`)
+  3. the most common contra account for the payee in your journal
+  4. the account's `simplefin-contra`
+- **Opening balances**: when mapping creates a new account, setup offers (and
+  `account map --opening-balance` adds) an opening balance computed from SimpleFIN's
+  balance, so balance assertions hold from day one.
+- Beancount journals get `open` directives for any new contra accounts.
+
+### Rules
+
+```sh
+simplefin-go rule add 'AMAZON|AMZN' Expenses:Shopping
+simplefin-go rule add '^PAYROLL' Income:Salary --sign in
+simplefin-go rule add 'SQ \*BLUE BOTTLE' Expenses:Coffee --payee "Blue Bottle"
+simplefin-go rule list
+simplefin-go rule test "AMZN Mktp US*2X4"
+```
+
+## Settings
+
+```sh
+simplefin-go config list
+simplefin-go config set fuzzy_days 5
+simplefin-go config set target ~/finances/imports.beancount
+simplefin-go config set qfx.intu_bid 3000
+```
+
+Export-only per-account settings: `account set Visa type=creditcard bank_id=… acct_id=…`.
+
+## Profiles
+
+Each profile has its own connection, journal and settings:
+
+```sh
+simplefin-go profile add business
+simplefin-go --profile business sync
+simplefin-go profile use business
+```
+
+## Environment
+
+| Variable | Effect |
+|---|---|
+| `SIMPLEFIN_ACCESS_URL` | Use this access URL instead of the stored credential |
+| `SIMPLEFIN_PROFILE` | Default profile |
+| `SIMPLEFIN_GO_HOME` | Config/cache directory (default: OS config dir + `/simplefin-go`) |
+| `SIMPLEFIN_NO_KEYRING` | Store credentials in a `0600` file instead of the keychain |
+| `SIMPLEFIN_GO_NONINTERACTIVE` | Never prompt |
+| `ACCESSIBLE` | Screen-reader-friendly prompts |
+
+## Development
+
+```sh
+make test    # unit + end-to-end tests (validated with bean-check/hledger/ledger when installed)
+make lint
+make build
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

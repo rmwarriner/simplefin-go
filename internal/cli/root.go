@@ -1,0 +1,77 @@
+// Package cli defines the simplefin-go command tree.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+
+	"github.com/spf13/cobra"
+
+	"github.com/rmwarriner/simplefin-go/internal/app"
+	"github.com/rmwarriner/simplefin-go/internal/ui"
+)
+
+// Version is set at build time.
+var Version = "dev"
+
+type globals struct {
+	profile string
+}
+
+// Execute runs the CLI.
+func Execute() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	root := NewRoot()
+	if err := root.ExecuteContext(ctx); err != nil {
+		if errors.Is(err, ui.ErrAborted) {
+			fmt.Fprintln(os.Stderr, "aborted")
+			return 130
+		}
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 1
+	}
+	return 0
+}
+
+// NewRoot builds the command tree.
+func NewRoot() *cobra.Command {
+	g := &globals{}
+	root := &cobra.Command{
+		Use:   "simplefin-go",
+		Short: "SimpleFIN Bridge client: sync to Beancount/hledger/Ledger, export OFX/QFX/QIF/CSV/JSON",
+		Long: `simplefin-go downloads bank data from SimpleFIN Bridge and writes it to
+plain-text accounting journals (Beancount, hledger, Ledger) or exports it as
+OFX, QFX, QIF, CSV or JSON.
+
+Start with:  simplefin-go setup
+
+Per-account settings for PTA syncing live as simplefin-* metadata on the
+account directives in your journal; setup and 'account set' write them for
+you (showing a diff first).`,
+		Version:       Version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.PersistentFlags().StringVarP(&g.profile, "profile", "p", os.Getenv("SIMPLEFIN_PROFILE"), "profile to use (default: current profile)")
+	root.AddCommand(
+		newSetupCmd(g),
+		newFetchCmd(g),
+		newSyncCmd(g),
+		newExportCmd(g),
+		newAccountCmd(g),
+		newRuleCmd(g),
+		newConfigCmd(g),
+		newProfileCmd(g),
+		newBalancesCmd(g),
+		newStatusCmd(g),
+	)
+	return root
+}
+
+func (g *globals) open(cmd *cobra.Command, create bool) (*app.App, error) {
+	return app.Open(g.profile, create, cmd.OutOrStdout(), cmd.ErrOrStderr())
+}
