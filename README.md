@@ -120,36 +120,38 @@ Every imported posting carries its SimpleFIN ID, so later runs never duplicate i
 
 ### Journal layout
 
-Keep imports in their own file, included from your main journal, and leave
-them there. The include is the "fold": nothing needs to be merged or moved.
+**One file is a fine default.** simplefin-go works the same however your
+journal is split. Dedup, pending updates and linking manual entries all run
+across every file the main journal includes, and each entry is updated
+wherever it lives.
 
-```
-main.beancount       ; open directives (with simplefin-* metadata), prices, manual entries
-imports.beancount    ; simplefin-go appends here; included from main
-```
-
-Point `target` at the import file (`setup` asks, or `config set target
-imports.beancount`). Setup adds the `include` for you. When you change `target`
-later, add the include yourself: sync warns if the target isn't included.
-
-- **Dedup and matching work across the whole include tree.** Imported IDs,
-  pending entries and hand-entered entries are found in whichever included file
-  they live in. Which file gets appended to makes no difference.
-- **The import file is live, not write-once.** Pending `!` entries in it are
-  updated to `*` when they post.
 - **Edit imported entries in place.** Recategorize, split, or add notes. Later
   syncs leave an entry alone as long as its `simplefin-txn` tag stays on the
   bank posting.
-- **Yearly files** are fine: at the new year, `config set target
-  imports/2027.beancount` and include that file too. Keep the old ones included.
 - **The one rule:** every file holding imported entries must stay reachable
   through includes from the main journal. If a file drops out of the tree, its
   IDs drop out of dedup, and the next sync imports those transactions again.
-  That also rules out an unincluded "staging" file merged by hand. To review
-  before anything lands, use `sync --dry-run`, the diff-and-confirm prompt, or
+  That rules out an unincluded "staging" file merged by hand. To review before
+  anything lands, use `sync --dry-run`, the diff-and-confirm prompt, or
   `sync --stdout` instead.
-- Writing straight into the main journal also works. It just mixes bank
-  entries with your hand-kept ones.
+
+**Splitting is optional.** These are organizational benefits only:
+
+```
+main.beancount             ; open directives, prices, manual entries
+imports/2026.beancount     ; simplefin-go appends here; included from main
+```
+
+- What you typed stays apart from what the bank sent.
+- A sync's changes are mostly confined to one file in git diffs. Flag changes on
+  your manual entries still land where you wrote them.
+- Yearly import files keep each file a comfortable size to edit.
+
+To split, point `target` at the import file (`setup` asks, or `config set target
+imports/2026.beancount`). Setup adds the `include` for you. When you change
+`target` later, add the include yourself; sync warns if the target isn't
+included. You can split at any time: move entries freely, as long as they keep
+their `simplefin-txn` tags and the new file is included.
 
 ### Manual entries (checks, cash, anything before it clears)
 
