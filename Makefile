@@ -12,6 +12,7 @@ test:
 
 lint:
 	go vet ./...
+	go mod tidy -diff
 	@test -z "$$(gofmt -l .)" || (echo "gofmt needed:"; gofmt -l .; exit 1)
 	golangci-lint run
 

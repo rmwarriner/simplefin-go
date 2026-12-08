@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime/debug"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -14,8 +16,22 @@ import (
 	"github.com/rmwarriner/simplefin-go/internal/ui"
 )
 
-// Version is set at build time.
+// Version is set at build time by GoReleaser (-ldflags -X). For
+// `go install ...@vX.Y.Z` builds it falls back to the module version Go
+// records in the binary.
 var Version = "dev"
+
+func version() string {
+	if Version != "dev" {
+		return Version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		if v := bi.Main.Version; v != "" && v != "(devel)" {
+			return strings.TrimPrefix(v, "v")
+		}
+	}
+	return Version
+}
 
 type globals struct {
 	profile string
@@ -52,7 +68,7 @@ Start with:  simplefin-go setup
 Per-account settings for PTA syncing live as simplefin-* metadata on the
 account directives in your journal; setup and 'account set' write them for
 you (showing a diff first).`,
-		Version:       Version,
+		Version:       version(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
