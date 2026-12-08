@@ -531,6 +531,48 @@ func TestBackups(t *testing.T) {
 	}
 }
 
+// Hand-written checks and other pending manual entries match downloads that
+// arrive weeks later; check numbers widen the window and rule out mismatches.
+func TestManualEntriesMatchLate(t *testing.T) {
+	e := newEnv(t)
+	e.srv.Accounts = []*testutil.Account{{ID: "ACT-chk", Name: "Checking", Org: "Bank", Balance: "1000.00", Txns: []testutil.Txn{
+		{ID: "C1042", Posted: day(3), Amount: "-250.00", Description: "CHECK 1042"},
+		{ID: "C1050", Posted: day(2), Amount: "-75.00", Description: "CHECK # 1050"},
+		{ID: "C1045", Posted: day(3), Amount: "-80.00", Description: "CHECK 1045"},
+		{ID: "H1", Posted: day(3), Amount: "-60.00", Description: "HARDWARE STORE"},
+		{ID: "H2", Posted: day(3), Amount: "-35.00", Description: "BOOKSHOP"},
+	}}}
+	e.jrnl = filepath.Join(e.dir, "main.journal")
+	d := func(n int) string { return day(n).Format("2006-01-02") }
+	journal := "account Assets:Bank:Checking\n\n" +
+		d(25) + " ! (1042) Joe's Plumbing\n    Assets:Bank:Checking  -250.00 USD\n    Expenses:Repairs\n\n" + // pending check, 22 days
+		d(60) + " * Dentist | check 1050\n    Assets:Bank:Checking  -75.00 USD\n    Expenses:Health\n\n" + // check number, 58 days
+		d(10) + " (1044) Bob\n    Assets:Bank:Checking  -80.00 USD\n    Expenses:Misc\n\n" + // different check number
+		d(15) + " * Hardware\n    Assets:Bank:Checking  -60.00 USD\n    Expenses:Home\n\n" + // cleared, 12 days: too old
+		d(20) + " Bookshop\n    Assets:Bank:Checking  -35.00 USD\n    Expenses:Books\n" // unflagged = pending, 17 days
+	if err := os.WriteFile(e.jrnl, []byte(journal), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.must("setup", "--token", e.srv.SetupToken(), "--format", "hledger", "--journal", e.jrnl, "--skip-mapping")
+	e.must("-y", "account", "map", "Checking", "Assets:Bank:Checking", "--start", d(90))
+	_, stderr, err := e.run("-y", "sync", "--no-fetch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Joe's Plumbing", "(check #1042)", "Dentist", "(check #1050)", "Bookshop"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("expected %q among the possible duplicates:\n%s", want, stderr)
+		}
+	}
+	text := string(mustRead(t, e.jrnl))
+	for id, want := range map[string]int{"ACT-chk/C1042": 0, "ACT-chk/C1050": 0, "ACT-chk/H2": 0, "ACT-chk/C1045": 1, "ACT-chk/H1": 1} {
+		if got := countIDs(text, id); got != want {
+			t.Errorf("%s imported %d times, want %d:\n%s", id, got, want, text)
+		}
+	}
+	checkHledger(t, e.jrnl)
+}
+
 func TestSetupWritesIncludeForSeparateTarget(t *testing.T) {
 	e := newEnv(t)
 	seed(e.srv)

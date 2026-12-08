@@ -38,6 +38,7 @@ type Profile struct {
 	DefaultContra    string `toml:"default_contra,omitempty"`     // fallback contra account
 	DefaultCommodity string `toml:"default_commodity,omitempty"`  // when SimpleFIN currency is not an ISO code
 	FuzzyDays        int    `toml:"fuzzy_days,omitempty"`         // date window for fuzzy duplicate matching
+	PendingMatchDays int    `toml:"pending_match_days,omitempty"` // how long after its date a pending hand entry can match
 	TransferDays     int    `toml:"transfer_days,omitempty"`      // date window for pairing transfers
 	OverlapDays      int    `toml:"overlap_days,omitempty"`       // re-fetch overlap after the last sync
 	DefaultStartDays int    `toml:"default_start_days,omitempty"` // history to pull when no open date is known
@@ -216,9 +217,13 @@ func (p *Profile) TargetFile() string {
 func (p *Profile) Clearing() string {
 	return or(p.ClearingAccount, "Assets:Clearing:Transfers")
 }
-func (p *Profile) Contra() string      { return or(p.DefaultContra, "Expenses:Uncategorized") }
-func (p *Profile) Commodity() string   { return or(p.DefaultCommodity, "USD") }
-func (p *Profile) Fuzzy() int          { return orInt(p.FuzzyDays, 4) }
+func (p *Profile) Contra() string    { return or(p.DefaultContra, "Expenses:Uncategorized") }
+func (p *Profile) Commodity() string { return or(p.DefaultCommodity, "USD") }
+func (p *Profile) Fuzzy() int        { return orInt(p.FuzzyDays, 4) }
+
+// PendingMatch is how many days after its date a pending (! or unflagged)
+// hand-entered entry can still match a download: checks clear late.
+func (p *Profile) PendingMatch() int   { return orInt(p.PendingMatchDays, 30) }
 func (p *Profile) TransferWindow() int { return orInt(p.TransferDays, 4) }
 func (p *Profile) Overlap() int        { return orInt(p.OverlapDays, 7) }
 func (p *Profile) StartDays() int      { return orInt(p.DefaultStartDays, 90) }
@@ -343,6 +348,7 @@ var keys = map[string]keyInfo{
 	"default_contra":     strKey("fallback contra account when nothing matches", func(p *Profile) *string { return &p.DefaultContra }, (*Profile).Contra, nil),
 	"default_commodity":  strKey("commodity used when SimpleFIN's currency is not an ISO code", func(p *Profile) *string { return &p.DefaultCommodity }, (*Profile).Commodity, nil),
 	"fuzzy_days":         intKey("date window (days) for fuzzy duplicate matching", func(p *Profile) *int { return &p.FuzzyDays }, (*Profile).Fuzzy),
+	"pending_match_days": intKey("days after its date a pending hand entry (e.g. a check) can match a download", func(p *Profile) *int { return &p.PendingMatchDays }, (*Profile).PendingMatch),
 	"transfer_days":      intKey("date window (days) for pairing transfers", func(p *Profile) *int { return &p.TransferDays }, (*Profile).TransferWindow),
 	"overlap_days":       intKey("days re-fetched before the last sync", func(p *Profile) *int { return &p.OverlapDays }, (*Profile).Overlap),
 	"default_start_days": intKey("history (days) to fetch when no open date is known", func(p *Profile) *int { return &p.DefaultStartDays }, (*Profile).StartDays),

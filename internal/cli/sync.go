@@ -142,13 +142,21 @@ func runSync(cmd *cobra.Command, a *app.App, o *syncOpts) error {
 		if !interactive {
 			fmt.Fprintf(a.Err, "  skipped (possible duplicate): %s\n", describeTxn(f.Prepared))
 			for _, c := range f.Candidates {
-				fmt.Fprintf(a.Err, "      matches %s\n", describeEntry(c.Entry, c.Amount))
+				note := ""
+				if c.Check != "" {
+					note = " (check #" + c.Check + ")"
+				}
+				fmt.Fprintf(a.Err, "      matches %s%s\n", describeEntry(c.Entry, c.Amount), note)
 			}
 			continue
 		}
 		choices := []ui.Choice[int]{}
 		for k, c := range f.Candidates {
-			choices = append(choices, ui.Choice[int]{Label: "Same transaction as " + describeEntry(c.Entry, c.Amount), Value: k})
+			label := "Same transaction as " + describeEntry(c.Entry, c.Amount)
+			if c.Check != "" {
+				label += " — check #" + c.Check + " matches"
+			}
+			choices = append(choices, ui.Choice[int]{Label: label, Value: k})
 		}
 		choices = append(choices,
 			ui.Choice[int]{Label: "Different transaction: import it as new", Value: -1},

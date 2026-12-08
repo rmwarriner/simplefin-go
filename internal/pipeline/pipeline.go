@@ -162,6 +162,7 @@ type Candidate struct {
 	Entry   *journal.Entry
 	Posting *journal.Posting
 	Amount  decimal.Decimal
+	Check   string // check number found on both sides, when they agree
 }
 
 // Fuzzy is a downloaded transaction with possible hand-entered duplicates.
@@ -392,8 +393,13 @@ func Build(in Input) *Plan {
 		}
 		// Fuzzy duplicates among hand-entered entries (no SimpleFIN ID on this account's posting).
 		var cands []Candidate
+		bankCheck := TxnCheckNumber(t)
 		for _, e := range j.Entries {
-			if usedEntries[e] || absDays(e.Date, dateOf(t)) > in.Profile.Fuzzy() {
+			if usedEntries[e] {
+				continue
+			}
+			check, ok := matchWindow(e, dateOf(t), bankCheck, in.Profile)
+			if !ok {
 				continue
 			}
 			for _, p := range e.Postings {
@@ -405,12 +411,15 @@ func Build(in Input) *Plan {
 				}
 				amt, ok := e.AmountOf(p)
 				if ok && amt.Equal(t.Amount) {
-					cands = append(cands, Candidate{Entry: e, Posting: p, Amount: amt})
+					cands = append(cands, Candidate{Entry: e, Posting: p, Amount: amt, Check: check})
 				}
 			}
 		}
 		if len(cands) > 0 {
 			sort.SliceStable(cands, func(a, b int) bool {
+				if (cands[a].Check != "") != (cands[b].Check != "") {
+					return cands[a].Check != "" // a matching check number first
+				}
 				return absDays(cands[a].Entry.Date, dateOf(t)) < absDays(cands[b].Entry.Date, dateOf(t))
 			})
 			for _, c := range cands {

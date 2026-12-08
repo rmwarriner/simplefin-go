@@ -110,6 +110,7 @@ type Entry struct {
 	Flag      string // "*", "!" or "" (no flag; hledger/Ledger only)
 	FlagCol   int    // byte offset of the flag in the header (-1 if none)
 	FlagAt    int    // where a flag goes when Flag is "" (-1 if unknown)
+	Code      string // hledger/Ledger (code), e.g. a check number
 	Payee     string
 	Narration string
 	Postings  []*Posting
@@ -602,7 +603,7 @@ func (p *parser) parseBeancountTxn(date time.Time, dateText, rest string, end in
 
 // --- hledger / Ledger -------------------------------------------------------
 
-var codeRe = regexp.MustCompile(`^\([^)]*\)\s*`)
+var codeRe = regexp.MustCompile(`^\(([^)]*)\)\s*`)
 
 func (p *parser) parseLedgerTxn(date time.Time, dateText, rest string) {
 	end := p.blockEnd(p.i)
@@ -626,7 +627,10 @@ func (p *parser) parseLedgerTxn(date time.Time, dateText, rest string) {
 	} else {
 		e.FlagAt = off // before the code/description
 	}
-	trimmed = codeRe.ReplaceAllString(trimmed, "")
+	if m := codeRe.FindStringSubmatch(trimmed); m != nil {
+		e.Code = strings.TrimSpace(m[1])
+		trimmed = trimmed[len(m[0]):]
+	}
 	desc, comment := splitComment(trimmed, p.j.Format)
 	if p.j.Format == HLedger {
 		if k := strings.Index(desc, "|"); k >= 0 {

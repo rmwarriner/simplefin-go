@@ -103,7 +103,8 @@ Every imported posting carries its SimpleFIN ID, so later runs never duplicate i
   the posted transaction a new ID; that case is matched by account, amount (±25%) and
   date. Pending entries that disappear are reported for review, never deleted.
 - **Hand-entered duplicates**: an existing entry on the same account with the same
-  amount within `fuzzy_days` (default 4) is offered for linking. Linking adds the
+  amount and a close enough date is offered for linking (see
+  [Manual entries](#manual-entries-checks-cash-anything-before-it-clears)). Linking adds the
   `simplefin-txn` ID to your entry instead of importing a copy. Non-interactive runs
   skip and report these.
 - **Categorization**, in order:
@@ -116,6 +117,85 @@ Every imported posting carries its SimpleFIN ID, so later runs never duplicate i
   `account map --opening-balance` adds) an opening balance computed from SimpleFIN's
   balance, so balance assertions hold from day one.
 - Beancount journals get `open` directives for any new contra accounts.
+
+### Journal layout
+
+Keep imports in their own file, included from your main journal, and leave
+them there. The include is the "fold": nothing needs to be merged or moved.
+
+```
+main.beancount       ; open directives (with simplefin-* metadata), prices, manual entries
+imports.beancount    ; simplefin-go appends here; included from main
+```
+
+Point `target` at the import file (`setup` asks, or `config set target
+imports.beancount`). Setup adds the `include` for you. When you change `target`
+later, add the include yourself: sync warns if the target isn't included.
+
+- **Dedup and matching work across the whole include tree.** Imported IDs,
+  pending entries and hand-entered entries are found in whichever included file
+  they live in. Which file gets appended to makes no difference.
+- **The import file is live, not write-once.** Pending `!` entries in it are
+  updated to `*` when they post.
+- **Edit imported entries in place.** Recategorize, split, or add notes. Later
+  syncs leave an entry alone as long as its `simplefin-txn` tag stays on the
+  bank posting.
+- **Yearly files** are fine: at the new year, `config set target
+  imports/2027.beancount` and include that file too. Keep the old ones included.
+- **The one rule:** every file holding imported entries must stay reachable
+  through includes from the main journal. If a file drops out of the tree, its
+  IDs drop out of dedup, and the next sync imports those transactions again.
+  That also rules out an unincluded "staging" file merged by hand. To review
+  before anything lands, use `sync --dry-run`, the diff-and-confirm prompt, or
+  `sync --stdout` instead.
+- Writing straight into the main journal also works. It just mixes bank
+  entries with your hand-kept ones.
+
+### Manual entries (checks, cash, anything before it clears)
+
+Record the transaction yourself when it happens, in any included file (the
+main journal is a good home), and mark it pending:
+
+```beancount
+2026-12-03 ! "Joe's Plumbing" "check 1042"
+  Assets:Bank:Checking                             -250.00 USD
+  Expenses:Home:Repairs
+```
+
+In hledger and Ledger, leaving the flag off also counts as pending. Don't add a
+`simplefin-txn` tag: the tool adds it.
+
+When the bank download arrives, an interactive `sync` finds your entry and asks
+whether it is the same transaction. The entry must be on the same account, at the
+exact same amount, and dated within the window below. Choose **Same transaction**
+to link them:
+
+- your entry gets the download's `simplefin-txn` ID, so it is never imported again
+- its flag becomes `*`
+- your date, payee, category and splits are kept as you wrote them
+
+With `-y`, or without a terminal, possible matches are skipped and listed, not
+linked or imported. The next interactive `sync` offers them again.
+
+**How late a download can still match your entry:**
+
+| Your entry | Matches a download dated up to… |
+|---|---|
+| Pending (`!`, or no flag in hledger/Ledger) | `pending_match_days` after it (default 30) |
+| Has the same check number as the download | 180 days after it, whatever its flag |
+| Anything else | `fuzzy_days` either side (default 4) |
+
+A download is never matched to an entry dated more than `fuzzy_days` after it.
+
+**Check numbers.** Put the number in a hledger/Ledger code (`2026-12-03 ! (1042)
+Joe's Plumbing`), a `check: 1042` metadata line, or the text (`check 1042`,
+`#1042`). It is compared with the number in the bank's description (`CHECK 1042`,
+`CHECK # 1042`, `CHK 1042`, `CHECK PAID 1042`). If both sides have a number and
+the numbers differ, they are never offered as the same transaction. If they
+agree, that entry is listed first in the prompt, marked "check #1042 matches".
+
+If the bank's amount differs from what you wrote (a typo, or a tip added to a
+card charge), nothing is offered. Fix the amount and sync again.
 
 ### Rules
 
