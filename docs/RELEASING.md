@@ -42,7 +42,7 @@ updates the formula automatically.
    ```
 
 4. **Pass the secret to GoReleaser** in `.github/workflows/release.yml`, under
-   the goreleaser step's `env:`:
+   the goreleaser step's `env:` (keep the actions pinned to commit SHAs):
    ```yaml
    HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
    ```
