@@ -121,13 +121,17 @@ func runSync(cmd *cobra.Command, a *app.App, o *syncOpts) error {
 		return err
 	}
 	lastBal := map[string]time.Time{}
+	covered := map[string]time.Time{}
 	for id, s := range states {
+		if !s.FetchedFrom.IsZero() {
+			covered[id] = s.FetchedFrom
+		}
 		if !s.LastBalanceDate.IsZero() {
 			lastBal[id] = s.LastBalanceDate
 		}
 	}
 	plan := pipeline.Build(pipeline.Input{Journal: j, Profile: a.Profile, Mappings: maps, Accounts: accts,
-		Txns: txns, All: all, LastBalance: lastBal})
+		Txns: txns, All: all, LastBalance: lastBal, CoveredFrom: covered})
 	printPlan(a.Err, plan)
 
 	// Resolve possible duplicates.

@@ -332,3 +332,46 @@ func TestAppendCreatesFile(t *testing.T) {
 		t.Errorf("new file = %q", b)
 	}
 }
+
+func TestUnflaggedIsPending(t *testing.T) {
+	posted := time.Time{} // keep the date
+	cases := []struct {
+		f          Format
+		header     string
+		wantHeader string
+	}{
+		{HLedger, "2026-01-02 Grocer", "2026-01-02 * Grocer"},
+		{HLedger, "2026-01-02=2026-01-05 (12) Grocer  ; note", "2026-01-02=2026-01-05 * (12) Grocer  ; note"},
+		{HLedger, "2026-01-02", "2026-01-02 *"},
+		{Ledger, "2026/01/02 Grocer", "2026/01/02 * Grocer"},
+		{HLedger, "2026-01-02 ! Grocer", "2026-01-02 * Grocer"},
+	}
+	for _, c := range cases {
+		dir := t.TempDir()
+		root := write(t, dir, "j", c.header+"\n    Assets:Checking  -1 USD\n    Expenses:Food\n")
+		j, err := Load(c.f, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := j.Entries[0]
+		if !e.Pending() {
+			t.Errorf("%q should be pending", c.header)
+		}
+		p := j.NewPatch()
+		p.MarkPosted(e, posted, nil, nil)
+		got := strings.SplitN(p.Result()[root], "\n", 2)[0]
+		if got != c.wantHeader {
+			t.Errorf("MarkPosted(%q) = %q, want %q", c.header, got, c.wantHeader)
+		}
+	}
+	// Cleared entries, and every beancount entry (txn means *), are not pending.
+	dir := t.TempDir()
+	j, _ := Load(HLedger, write(t, dir, "c.journal", "2026-01-02 * Grocer\n    A  1 USD\n    B\n"))
+	if j.Entries[0].Pending() {
+		t.Error("* entry should not be pending")
+	}
+	j, _ = Load(Beancount, write(t, dir, "b.beancount", "2026-01-02 txn \"Grocer\"\n  Assets:A  1 USD\n  Assets:B\n"))
+	if j.Entries[0].Pending() {
+		t.Error("beancount txn entry should not be pending")
+	}
+}

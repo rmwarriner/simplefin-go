@@ -191,6 +191,10 @@ type Input struct {
 	All []model.Transaction
 	// LastBalance is the last emitted balance date per SimpleFIN account.
 	LastBalance map[string]time.Time
+	// CoveredFrom is, per SimpleFIN account, the oldest date the cache holds
+	// complete data for. A pending entry only counts as vanished upstream if
+	// it is dated inside that window.
+	CoveredFrom map[string]time.Time
 }
 
 // Build computes a sync plan. It does not touch the filesystem.
@@ -218,12 +222,17 @@ func Build(in Input) *Plan {
 	}
 	var vanished []pendRef
 	for id, ref := range j.IDs {
-		if ref.Entry.Flag != "!" {
+		if !ref.Entry.Pending() {
 			continue
 		}
-		if _, ok := known[id]; !ok {
-			vanished = append(vanished, pendRef{id, ref})
+		if _, ok := known[id]; ok {
+			continue
 		}
+		acct, _, _ := strings.Cut(id, "/")
+		if from, ok := in.CoveredFrom[acct]; !ok || ref.Entry.Date.Before(model.Day(from)) {
+			continue // older than the cache: absence proves nothing
+		}
+		vanished = append(vanished, pendRef{id, ref})
 	}
 	sort.Slice(vanished, func(a, b int) bool { return vanished[a].id < vanished[b].id })
 	reidentified := map[string]bool{}
@@ -429,13 +438,13 @@ func upgradeFor(t model.Transaction, m *Mapping, ref journal.Ref, post *journal.
 	u := Upgrade{Txn: t, Map: m, Ref: ref, Posting: post, Kind: "changed"}
 	e := ref.Entry
 	changed := false
-	if e.Flag == "!" && !t.Pending {
+	if e.Pending() && !t.Pending {
 		u.Kind = "posted"
 		changed = true
 	}
 	// Only follow amount/date changes on entries still pending (the bank
 	// can adjust them until they post), never on settled ones.
-	if e.Flag == "!" {
+	if e.Pending() {
 		if !e.Date.Equal(date) {
 			changed = true
 		}
@@ -526,7 +535,7 @@ func (pl *Plan) Apply(p *journal.Patch, target string, accepted map[int]int, hea
 		}
 		c := f.Candidates[choice]
 		p.SetPostingID(c.Entry, c.Posting, f.Prepared.Txn.Key())
-		if c.Entry.Flag == "!" && !f.Prepared.Txn.Pending {
+		if c.Entry.Pending() && !f.Prepared.Txn.Pending {
 			p.MarkPosted(c.Entry, time.Time{}, nil, nil)
 		}
 	}

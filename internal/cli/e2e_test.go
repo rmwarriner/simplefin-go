@@ -258,6 +258,60 @@ func TestPendingUpgradeSameID(t *testing.T) {
 	checkBeancount(t, e.jrnl)
 }
 
+// Entries without a flag count as pending: they get * once the bank posts them,
+// and old ones outside the cached window are not reported as vanished.
+func TestUnflaggedIsPending(t *testing.T) {
+	for _, f := range formats[1:] { // hledger, ledger (beancount always has a flag)
+		t.Run(f.name, func(t *testing.T) {
+			e := newEnv(t)
+			seed(e.srv)
+			e.jrnl = filepath.Join(e.dir, "main"+f.ext)
+			date := func(d time.Time) string {
+				if f.name == "ledger" {
+					return d.Format("2006/01/02")
+				}
+				return d.Format("2006-01-02")
+			}
+			// An old imported entry (outside the cache) with no flag.
+			old := date(day(400)) + " Old Import\n    Assets:Bank:Checking  -1.00 USD\n      ; simplefin-txn: ACT-chk/OLD\n    Expenses:Misc\n"
+			if err := os.WriteFile(e.jrnl, []byte(old), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			e.must("setup", "--token", e.srv.SetupToken(), "--format", f.name, "--journal", e.jrnl, "--skip-mapping")
+			e.must("account", "map", "Checking", "Assets:Bank:Checking", "--pending", "true", "--yes")
+			_, stderr, err := e.run("sync", "--yes", "--no-fetch")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(stderr, "Old Import") {
+				t.Errorf("an entry older than the cache must not be reported as vanished:\n%s", stderr)
+			}
+			// The user clears the flag on the pending gas purchase.
+			text := string(mustRead(t, e.jrnl))
+			re := regexp.MustCompile(`(?m)^(\S+) ! (.*GAS STATION.*)$`)
+			if !re.MatchString(text) {
+				t.Fatalf("pending entry missing:\n%s", text)
+			}
+			if err := os.WriteFile(e.jrnl, []byte(re.ReplaceAllString(text, "$1 $2")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// The bank posts it under the same ID.
+			e.srv.Update(func(s *testutil.Server) {
+				s.Account("ACT-chk").Txns[4] = testutil.Txn{ID: "P1", Posted: day(0), Amount: "-20.00", Description: "GAS STATION"}
+			})
+			e.must("sync", "--yes", "--refresh")
+			text = string(mustRead(t, e.jrnl))
+			if !regexp.MustCompile(`(?m)^\S+ \* .*GAS STATION`).MatchString(text) {
+				t.Errorf("unflagged pending entry should become *:\n%s", text)
+			}
+			if countIDs(text, "ACT-chk/P1") != 1 {
+				t.Errorf("P1 should appear once:\n%s", text)
+			}
+			f.check(t, e.jrnl)
+		})
+	}
+}
+
 func TestExportFormats(t *testing.T) {
 	e := newEnv(t)
 	seed(e.srv)

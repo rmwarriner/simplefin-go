@@ -95,8 +95,11 @@ Every imported posting carries its SimpleFIN ID, so later runs never duplicate i
   Expenses:Groceries
 ```
 
-- **Pending → posted**: pending entries are written with `!`. When the bank posts
-  them, the flag becomes `*`, and the date and amount are updated. Banks often give
+- **Pending → posted**: pending entries are written with `!`. In hledger and Ledger,
+  entries with no flag at all also count as pending. When the bank posts them, the
+  flag becomes `*` (added if missing), and the date and amount are updated. A
+  hand-entered pending or unflagged entry linked to a posted download is marked
+  `*` too. Banks often give
   the posted transaction a new ID; that case is matched by account, amount (±25%) and
   date. Pending entries that disappear are reported for review, never deleted.
 - **Hand-entered duplicates**: an existing entry on the same account with the same

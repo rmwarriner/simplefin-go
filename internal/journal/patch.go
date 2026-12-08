@@ -456,6 +456,16 @@ func (p *Patch) updateEntry(e *Entry, posted bool, date time.Time, post *Posting
 	header := p.line(e.File, e.Line)
 	if posted && e.FlagCol >= 0 && e.FlagCol < len(header) && header[e.FlagCol] == '!' {
 		header = header[:e.FlagCol] + "*" + header[e.FlagCol+1:]
+	} else if posted && e.Flag == "" && e.FlagAt >= 0 && e.FlagAt <= len(header) {
+		// Unflagged entries are pending too: add the * flag.
+		flag := "*"
+		if e.FlagAt == 0 || (header[e.FlagAt-1] != ' ' && header[e.FlagAt-1] != '\t') {
+			flag = " " + flag
+		}
+		if e.FlagAt < len(header) {
+			flag += " "
+		}
+		header = header[:e.FlagAt] + flag + header[e.FlagAt:]
 	}
 	if !date.IsZero() && !date.Equal(e.Date) && strings.HasPrefix(header, e.DateText) {
 		header = formatLike(e.DateText, date) + header[len(e.DateText):]

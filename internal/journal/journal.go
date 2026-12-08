@@ -104,14 +104,19 @@ type Entry struct {
 	EndLine   int
 	Date      time.Time
 	DateText  string
-	Flag      string // "*", "!" or ""
+	Flag      string // "*", "!" or "" (no flag; hledger/Ledger only)
 	FlagCol   int    // byte offset of the flag in the header (-1 if none)
+	FlagAt    int    // where a flag goes when Flag is "" (-1 if unknown)
 	Payee     string
 	Narration string
 	Postings  []*Posting
 	Meta      map[string]string
 	MetaLines map[string]int
 }
+
+// Pending reports whether the entry is pending: flagged ! or not flagged at
+// all. (Beancount entries always have a flag; its txn keyword means *.)
+func (e *Entry) Pending() bool { return e.Flag == "!" || e.Flag == "" }
 
 // IDs returns all simplefin-txn values on the entry and its postings.
 func (e *Entry) IDs() []string {
@@ -520,7 +525,7 @@ func beanValue(v string) string {
 }
 
 func (p *parser) parseBeancountTxn(date time.Time, dateText, rest string, end int) {
-	e := &Entry{File: p.file, Line: p.i, EndLine: end - 1, Date: date, DateText: dateText, FlagCol: -1,
+	e := &Entry{File: p.file, Line: p.i, EndLine: end - 1, Date: date, DateText: dateText, FlagCol: -1, FlagAt: -1,
 		Meta: map[string]string{}, MetaLines: map[string]int{}}
 	header := p.lines[p.i]
 	trimmed := strings.TrimLeft(rest, " \t")
@@ -594,7 +599,7 @@ var codeRe = regexp.MustCompile(`^\([^)]*\)\s*`)
 func (p *parser) parseLedgerTxn(date time.Time, dateText, rest string) {
 	end := p.blockEnd(p.i)
 	header := p.lines[p.i]
-	e := &Entry{File: p.file, Line: p.i, EndLine: end - 1, Date: date, DateText: dateText, FlagCol: -1,
+	e := &Entry{File: p.file, Line: p.i, EndLine: end - 1, Date: date, DateText: dateText, FlagCol: -1, FlagAt: -1,
 		Meta: map[string]string{}, MetaLines: map[string]int{}}
 	// Secondary date: =DATE
 	if strings.HasPrefix(rest, "=") {
@@ -610,6 +615,8 @@ func (p *parser) parseLedgerTxn(date time.Time, dateText, rest string) {
 		e.Flag = trimmed[:1]
 		e.FlagCol = off
 		trimmed = strings.TrimLeft(trimmed[1:], " \t")
+	} else {
+		e.FlagAt = off // before the code/description
 	}
 	trimmed = codeRe.ReplaceAllString(trimmed, "")
 	desc, comment := splitComment(trimmed, p.j.Format)
