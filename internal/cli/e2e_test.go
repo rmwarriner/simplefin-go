@@ -222,8 +222,8 @@ func TestEndToEndSync(t *testing.T) {
 			if countIDs(text, "ACT-chk/T5") != 1 {
 				t.Errorf("T5 missing\n%s", text)
 			}
-			if _, err := os.Stat(e.jrnl + ".bak"); err != nil {
-				t.Errorf("backup missing: %v", err)
+			if out := e.must("backup", "list"); !strings.Contains(out, "simplefin-go sync") {
+				t.Errorf("sync should have been backed up:\n%s", out)
 			}
 			f.check(t, e.jrnl)
 		})
@@ -428,6 +428,106 @@ func TestAutoRefresh(t *testing.T) {
 	e.must("fetch")
 	if got := e.srv.RequestCount(); got != n+2 {
 		t.Fatalf("fetch should download: %d requests", got)
+	}
+}
+
+func TestVerbosityAndYes(t *testing.T) {
+	e := newEnv(t)
+	seed(e.srv)
+	e.jrnl = filepath.Join(e.dir, "main.journal")
+	if err := os.WriteFile(e.jrnl, []byte("account Assets:Bank:Checking\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// -vvv: TRACE goes to stderr only; the password never appears.
+	out, stderr, err := e.run("-vvv", "setup", "--token", e.srv.SetupToken(), "--format", "hledger", "--journal", e.jrnl, "--skip-mapping")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lvl := range []string{"INFO ", "DEBUG ", "TRACE "} {
+		if !strings.Contains(stderr, lvl) {
+			t.Errorf("-vvv should log %s:\n%s", lvl, stderr)
+		}
+	}
+	if strings.Contains(out, "TRACE") || strings.Contains(out, "DEBUG") {
+		t.Errorf("logs leaked to stdout:\n%s", out)
+	}
+	if strings.Contains(stderr, "secret") {
+		t.Errorf("credentials leaked into logs:\n%s", stderr)
+	}
+	// Exports stay clean CSV at any verbosity.
+	out, _, err = e.run("export", "-f", "csv", "--no-fetch", "-v", "-v", "-v")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out, "date,account,") || strings.Contains(out, "TRACE") {
+		t.Errorf("stdout should be pure CSV:\n%s", out)
+	}
+	// Each form sets the level.
+	for args, want := range map[string]string{"": "", "-v": "INFO ", "-vv": "DEBUG ", "-vvv": "TRACE "} {
+		cmd := []string{"status"}
+		if args != "" {
+			cmd = append(cmd, args)
+		}
+		_, stderr, _ := e.run(cmd...)
+		if want == "" && stderr != "" || want != "" && !strings.Contains(stderr, want) {
+			t.Errorf("status %s: stderr %q should contain %q", args, stderr, want)
+		}
+	}
+	// Without -y and without a terminal, writes are refused with a hint.
+	_, _, err = e.run("account", "map", "Checking", "Assets:Bank:Checking")
+	if err == nil || !strings.Contains(err.Error(), "-y") {
+		t.Fatalf("expected a refusal mentioning -y, got %v", err)
+	}
+	// -y before or after the subcommand both work.
+	e.must("-y", "account", "map", "Checking", "Assets:Bank:Checking")
+	e.must("account", "set", "Checking", "pending=true", "-y")
+	if !strings.Contains(string(mustRead(t, e.jrnl)), "simplefin-pending: true") {
+		t.Error("account set -y should have written the metadata")
+	}
+}
+
+func TestBackups(t *testing.T) {
+	e := newEnv(t)
+	seed(e.srv)
+	e.jrnl = filepath.Join(e.dir, "main.journal")
+	orig := "account Assets:Bank:Checking\n"
+	if err := os.WriteFile(e.jrnl, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.must("setup", "--token", e.srv.SetupToken(), "--format", "hledger", "--journal", e.jrnl, "--skip-mapping")
+	e.must("-y", "account", "map", "Checking", "Assets:Bank:Checking")
+	mapped := string(mustRead(t, e.jrnl))
+	e.must("-y", "sync", "--no-fetch")
+	synced := string(mustRead(t, e.jrnl))
+	if synced == mapped {
+		t.Fatal("sync should have changed the journal")
+	}
+	if _, err := os.Stat(e.jrnl + ".bak"); err == nil {
+		t.Error("no .bak should be left next to the journal")
+	}
+	out := e.must("backup", "list")
+	if strings.Count(out, e.jrnl) != 2 || !strings.Contains(out, "account map") || strings.Contains(out, e.srv.SetupToken()) {
+		t.Errorf("backup list:\n%s", out)
+	}
+	// Restore the newest: back to the state before sync.
+	e.must("-y", "backup", "restore")
+	if got := string(mustRead(t, e.jrnl)); got != mapped {
+		t.Errorf("after restore:\n%s\nwant:\n%s", got, mapped)
+	}
+	// The restore itself is undoable: restoring the newest again brings sync back.
+	e.must("-y", "backup", "restore")
+	if got := string(mustRead(t, e.jrnl)); got != synced {
+		t.Errorf("undoing the restore:\n%s", got)
+	}
+	// Restoring needs confirmation without a terminal.
+	if _, _, err := e.run("backup", "restore"); err == nil || !strings.Contains(err.Error(), "-y") {
+		t.Errorf("expected refusal, got %v", err)
+	}
+	// backups=0 turns them off; the keep count prunes.
+	e.must("config", "set", "backups", "1")
+	e.must("-y", "account", "set", "Checking", "balance=true")
+	if out := e.must("backup", "list"); strings.Count(out, "  simplefin-go") != 1 {
+		t.Errorf("backups=1 should keep one run:\n%s", out)
 	}
 }
 

@@ -4,6 +4,7 @@ package ui
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 
 	"charm.land/huh/v2"
@@ -77,6 +78,21 @@ func Password(title, description string, validate func(string) error) (string, e
 	}
 	err := run(in)
 	return v, err
+}
+
+// AssumeYes is set by the global -y/--yes flag: Accept returns true without
+// prompting.
+var AssumeYes bool
+
+// Accept asks permission to go ahead (write files, delete data). With -y it
+// is granted without asking; without a terminal it is refused, so scripts must
+// pass -y. Use Confirm for questions whose answer is a setting.
+func Accept(title, description string, def bool) (bool, error) {
+	if AssumeYes {
+		slog.Info("accepted automatically (--yes)", "prompt", title)
+		return true, nil
+	}
+	return Confirm(title, description, def)
 }
 
 // Confirm asks a yes/no question.

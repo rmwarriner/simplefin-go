@@ -9,6 +9,7 @@ package journal
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/rmwarriner/simplefin-go/internal/logx"
 )
 
 // Format is a PTA dialect.
@@ -201,6 +204,7 @@ func Load(format Format, root string) (*Journal, error) {
 		IDs:        map[string]Ref{},
 		Assertions: map[string]bool{},
 	}
+	slog.Debug("reading journal", "format", format, "root", abs)
 	if err := j.loadFile(abs, 0); err != nil {
 		return nil, err
 	}
@@ -217,6 +221,7 @@ func Load(format Format, root string) (*Journal, error) {
 			}
 		}
 	}
+	slog.Info("journal loaded", "files", len(j.Files), "entries", len(j.Entries), "accounts", len(j.Accounts), "simplefin_ids", len(j.IDs))
 	return j, nil
 }
 
@@ -250,7 +255,9 @@ func (j *Journal) loadFile(path string, depth int) error {
 	j.Lines[path] = lines
 	j.Files = append(j.Files, path)
 	p := &parser{j: j, file: path, lines: lines}
+	before, beforeAccts := len(j.Entries), len(j.Accounts)
 	includes := p.parse()
+	slog.Debug("parsed file", "path", path, "lines", len(lines), "entries", len(j.Entries)-before, "accounts", len(j.Accounts)-beforeAccts, "includes", len(includes))
 	for _, inc := range includes {
 		pattern := inc
 		if !filepath.IsAbs(pattern) {
@@ -267,6 +274,7 @@ func (j *Journal) loadFile(path string, depth int) error {
 			}
 			continue
 		}
+		logx.Trace("include", "from", path, "pattern", inc, "matches", len(matches))
 		for _, m := range matches {
 			if err := j.loadFile(m, depth+1); err != nil {
 				return err

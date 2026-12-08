@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,7 +64,8 @@ func resolveAccount(accts []model.Account, maps map[string]*pipeline.Mapping, ar
 var showDiff bool
 
 // confirmAndWrite shows a patch's diff and writes it after confirmation.
-func confirmAndWrite(a *app.App, p *journal.Patch, yes, dryRun bool, question string) (bool, error) {
+func confirmAndWrite(a *app.App, p *journal.Patch, dryRun bool, question string) (bool, error) {
+	yes := ui.AssumeYes
 	if p.Empty() {
 		fmt.Fprintln(a.Err, "No journal changes needed.")
 		return false, nil
@@ -76,27 +78,49 @@ func confirmAndWrite(a *app.App, p *journal.Patch, yes, dryRun bool, question st
 		fmt.Fprintln(a.Err, "Dry run: nothing written.")
 		return false, nil
 	}
-	if !yes {
-		if !ui.Interactive() {
-			return false, errors.New("refusing to modify the journal without confirmation; re-run with --yes")
-		}
-		ok, err := ui.Confirm(question, "A backup of each changed file is saved as FILE.bak.", true)
-		if err != nil {
-			return false, err
-		}
-		if !ok {
-			return false, ui.ErrAborted
-		}
+	if !yes && !ui.Interactive() {
+		return false, errors.New("refusing to modify the journal without confirmation; re-run with -y")
 	}
-	files, err := p.Write(true)
+	ok, err := ui.Accept(question, backupNote(a), true)
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		return false, ui.ErrAborted
+	}
+	store, err := a.Backups()
+	if err != nil {
+		return false, err
+	}
+	var saved string
+	files, err := p.Write(func(files []string) error {
+		saved, err = store.Save(commandLine(), files)
+		return err
+	})
 	if err != nil {
 		return false, err
 	}
 	for _, f := range files {
-		fmt.Fprintf(a.Err, "Wrote %s (backup: %s.bak)\n", f, f)
+		fmt.Fprintf(a.Err, "Wrote %s\n", f)
+	}
+	if saved != "" {
+		fmt.Fprintf(a.Err, "Backup: %s (undo with `simplefin-go backup restore %s`)\n", saved, filepath.Base(saved))
 	}
 	return true, nil
 }
+
+func backupNote(a *app.App) string {
+	if a.Profile.BackupsToKeep() == 0 {
+		return "Backups are off (config set backups N to turn them on)."
+	}
+	return "The current version is backed up first; undo with `simplefin-go backup restore`."
+}
+
+// invocation describes the running command (secrets redacted); it is
+// recorded in each backup to show what made it. Set before each command runs.
+var invocation = "simplefin-go"
+
+func commandLine() string { return invocation }
 
 // colorDiff adds ANSI colors when stdout is a terminal.
 func colorDiff(d string) string {
@@ -259,7 +283,7 @@ type mapOpts struct {
 	pending, balance           string
 	date, contra, payee, clean string
 	start                      string
-	yes, dry, opening          bool
+	dry, opening               bool
 }
 
 func (o *mapOpts) flags(cmd *cobra.Command) {
@@ -269,7 +293,6 @@ func (o *mapOpts) flags(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&o.balance, "balance", "", "emit balance assertions (true/false)")
 	cmd.Flags().StringVar(&o.payee, "payee", "", "payee source: payee, description or memo")
 	cmd.Flags().StringVar(&o.clean, "payee-clean", "", "regex removed from payees")
-	cmd.Flags().BoolVarP(&o.yes, "yes", "y", false, "write without asking")
 	cmd.Flags().BoolVar(&o.dry, "dry-run", false, "show the diff only")
 }
 
@@ -344,7 +367,7 @@ Without a journal, the mapping is stored in the profile config.`,
 			}
 			p := j.NewPatch()
 			planMapping(a, j, p, ac, target, append([][2]string{{journal.KeyID, ac.ID}}, kv...), start, o.opening)
-			_, err = confirmAndWrite(a, p, o.yes, o.dry, "Write this mapping to your journal?")
+			_, err = confirmAndWrite(a, p, o.dry, "Write this mapping to your journal?")
 			return err
 		},
 	}
@@ -385,7 +408,7 @@ func planMapping(a *app.App, j *journal.Journal, p *journal.Patch, ac model.Acco
 }
 
 func newAccountSetCmd(g *globals) *cobra.Command {
-	var yes, dry bool
+	var dry bool
 	cmd := &cobra.Command{
 		Use:   "set SIMPLEFIN_ACCOUNT KEY=VALUE...",
 		Short: "Change per-account settings",
@@ -463,19 +486,18 @@ Export settings (profile config):
 			if len(kv) > 0 {
 				p := j.NewPatch()
 				p.SetAccountMeta(j.Accounts[m.Account], kv)
-				_, err := confirmAndWrite(a, p, yes, dry, "Update this account's metadata?")
+				_, err := confirmAndWrite(a, p, dry, "Update this account's metadata?")
 				return err
 			}
 			return nil
 		},
 	}
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "write without asking")
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "show the diff only")
 	return cmd
 }
 
 func newAccountUnmapCmd(g *globals) *cobra.Command {
-	var yes, dry bool
+	var dry bool
 	cmd := &cobra.Command{
 		Use:   "unmap SIMPLEFIN_ACCOUNT",
 		Short: "Stop syncing a SimpleFIN account (removes its simplefin-id)",
@@ -518,11 +540,10 @@ func newAccountUnmapCmd(g *globals) *cobra.Command {
 					p.SetAccountMeta(d, [][2]string{{journal.KeyID, ""}})
 				}
 			}
-			_, err = confirmAndWrite(a, p, yes, dry, "Remove the mapping?")
+			_, err = confirmAndWrite(a, p, dry, "Remove the mapping?")
 			return err
 		},
 	}
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "write without asking")
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "show the diff only")
 	return cmd
 }

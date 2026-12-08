@@ -22,7 +22,7 @@ import (
 
 type setupOpts struct {
 	token, format, journalPath, target string
-	skipMapping, yes                   bool
+	skipMapping                        bool
 }
 
 func newSetupCmd(g *globals) *cobra.Command {
@@ -38,7 +38,7 @@ func newSetupCmd(g *globals) *cobra.Command {
      main journal file.
   3. Accounts: map each SimpleFIN account to a journal account and choose its
      options. The wizard writes simplefin-* metadata onto the account
-     directives, showing a diff first and keeping FILE.bak.
+     directives, showing a diff first and backing up the journal.
 
 The token and journal can also be passed as flags for scripted setups.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -56,7 +56,6 @@ The token and journal can also be passed as flags for scripted setups.`,
 	f.StringVar(&o.journalPath, "journal", "", "main journal file")
 	f.StringVar(&o.target, "target", "", "file new transactions are appended to (default: the journal)")
 	f.BoolVar(&o.skipMapping, "skip-mapping", false, "don't walk through account mapping")
-	f.BoolVarP(&o.yes, "yes", "y", false, "write journal changes without asking")
 	return cmd
 }
 
@@ -211,7 +210,7 @@ func setupJournal(a *app.App, o *setupOpts, interactive bool) error {
 	}
 	if _, err := os.Stat(p.Journal); os.IsNotExist(err) {
 		if interactive {
-			ok, err := ui.Confirm(p.Journal+" does not exist. Create it when the first changes are written?", "", true)
+			ok, err := ui.Accept(p.Journal+" does not exist. Create it when the first changes are written?", "", true)
 			if err != nil {
 				return err
 			}
@@ -307,7 +306,7 @@ func setupMappings(a *app.App, j *journal.Journal, o *setupOpts) error {
 		}
 		if pick == choiceSkip {
 			if m != nil && m.FromJournal {
-				drop, err := ui.Confirm("Remove the existing mapping to "+m.Account+"?", "", false)
+				drop, err := ui.Accept("Remove the existing mapping to "+m.Account+"?", "", false)
 				if err != nil {
 					return err
 				}
@@ -389,7 +388,7 @@ func setupMappings(a *app.App, j *journal.Journal, o *setupOpts) error {
 		}
 	}
 	fmt.Fprintln(a.Err)
-	_, err = confirmAndWrite(a, p, o.yes, false, "Write these changes to your journal?")
+	_, err = confirmAndWrite(a, p, false, "Write these changes to your journal?")
 	return err
 }
 

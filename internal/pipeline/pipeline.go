@@ -5,6 +5,7 @@ package pipeline
 
 import (
 	"fmt"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"github.com/rmwarriner/simplefin-go/internal/config"
 	"github.com/rmwarriner/simplefin-go/internal/export"
 	"github.com/rmwarriner/simplefin-go/internal/journal"
+	"github.com/rmwarriner/simplefin-go/internal/logx"
 	"github.com/rmwarriner/simplefin-go/internal/model"
 )
 
@@ -105,6 +107,8 @@ func Mappings(j *journal.Journal, p *config.Profile, accts []model.Account) (map
 			return
 		}
 		out[id] = m
+		slog.Debug("mapping", "simplefin_id", id, "account", acct, "from_journal", fromJ, "pending", m.Pending,
+			"date", m.DateField, "contra", m.Contra, "balance", m.Balance, "payee", m.PayeeField, "start", fmtDay(m.OpenDate), "closed", closed)
 	}
 	if j != nil {
 		names := make([]string, 0, len(j.Accounts))
@@ -275,6 +279,7 @@ func Build(in Input) *Plan {
 			continue
 		}
 		if !m.OpenDate.IsZero() && dateOf(t).Before(m.OpenDate) {
+			logx.Trace("before start date; ignored", "txn", t.Key(), "date", fmtDay(dateOf(t)), "start", fmtDay(m.OpenDate))
 			pl.BeforeOpen++
 			continue
 		}
@@ -284,13 +289,16 @@ func Build(in Input) *Plan {
 				post = ref.Entry.PostingFor(m.Account)
 			}
 			if u, changed := upgradeFor(t, m, ref, post, dateOf(t)); changed {
+				slog.Debug("update existing entry", "txn", t.Key(), "kind", u.Kind, "at", fmt.Sprintf("%s:%d", ref.Entry.File, ref.Entry.Line+1))
 				pl.Upgrades = append(pl.Upgrades, u)
 			} else {
+				logx.Trace("already imported", "txn", t.Key())
 				pl.Skipped++
 			}
 			continue
 		}
 		if t.Pending && !m.Pending {
+			logx.Trace("pending; account excludes pending", "txn", t.Key())
 			continue
 		}
 		// A posted transaction may replace a pending one that changed ID.
@@ -323,6 +331,7 @@ func Build(in Input) *Plan {
 				}
 				u, _ := upgradeFor(t, m, hit.ref, post, dateOf(t))
 				u.NewID, u.Kind = t.Key(), "reidentified"
+				slog.Debug("pending entry posted under a new ID", "old", hit.id, "new", t.Key())
 				pl.Upgrades = append(pl.Upgrades, u)
 				continue
 			}
@@ -332,6 +341,7 @@ func Build(in Input) *Plan {
 	for _, v := range vanished {
 		if !reidentified[v.id] {
 			if m := in.Mappings[strings.SplitN(v.id, "/", 2)[0]]; m != nil {
+				slog.Debug("pending entry no longer reported by the bank", "txn", v.id)
 				pl.StalePending = append(pl.StalePending, v.ref)
 			}
 		}
@@ -345,6 +355,9 @@ func Build(in Input) *Plan {
 		}
 	}
 	transfers := categorize.TransferPairs(fresh, pairPool, in.Profile.TransferWindow(), dateOf)
+	for k, v := range transfers {
+		logx.Trace("transfer pair", "txn", k, "other", v)
+	}
 
 	for _, t := range fresh {
 		m := in.Mappings[t.AccountID]
@@ -368,6 +381,7 @@ func Build(in Input) *Plan {
 			contra, reason = m.Contra, "default"
 		}
 		prep.Reason = reason
+		logx.Trace("categorized", "txn", t.Key(), "payee", payee, "contra", contra, "reason", reason)
 		flag := "*"
 		if t.Pending {
 			flag = "!"
@@ -402,9 +416,13 @@ func Build(in Input) *Plan {
 			for _, c := range cands {
 				usedEntries[c.Entry] = true
 			}
+			slog.Debug("possible duplicate", "txn", t.Key(), "candidates", len(cands),
+				"closest", fmt.Sprintf("%s:%d", cands[0].Entry.File, cands[0].Entry.Line+1))
 			pl.Fuzzy = append(pl.Fuzzy, Fuzzy{Prepared: prep, Candidates: cands})
 			continue
 		}
+		slog.Debug("new transaction", "txn", t.Key(), "date", fmtDay(prep.PTA.Date), "amount", t.Amount.String(),
+			"pending", t.Pending, "contra", contra, "reason", reason)
 		pl.New = append(pl.New, prep)
 	}
 	sort.SliceStable(pl.New, func(a, b int) bool {
@@ -428,10 +446,18 @@ func Build(in Input) *Plan {
 		if j.Assertions[m.Account+"|"+day.Format("2006-01-02")] {
 			continue
 		}
+		slog.Debug("balance assertion", "account", m.Account, "date", fmtDay(day), "balance", a.Balance.String())
 		pl.Balances = append(pl.Balances, export.PTABalance{Date: day, Account: m.Account, Amount: a.Balance, Commodity: m.Commodity})
 		pl.BalanceAccts = append(pl.BalanceAccts, a.ID)
 	}
 	return pl
+}
+
+func fmtDay(t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	return t.Format("2006-01-02")
 }
 
 func upgradeFor(t model.Transaction, m *Mapping, ref journal.Ref, post *journal.Posting, date time.Time) (Upgrade, bool) {

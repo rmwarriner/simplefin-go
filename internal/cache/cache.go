@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/shopspring/decimal"
 	_ "modernc.org/sqlite"
 
+	"github.com/rmwarriner/simplefin-go/internal/logx"
 	"github.com/rmwarriner/simplefin-go/internal/model"
 )
 
@@ -180,10 +182,14 @@ func (c *Cache) Store(profile string, accts []model.Account, txns []model.Transa
 			continue
 		}
 		// Drop stale pending rows inside the window; the fresh ones are re-inserted below.
-		if _, err := tx.Exec(`DELETE FROM transactions WHERE profile = ? AND account_id = ? AND pending = 1
+		res, err := tx.Exec(`DELETE FROM transactions WHERE profile = ? AND account_id = ? AND pending = 1
 			AND COALESCE(posted, transacted_at, 0) >= ? AND COALESCE(posted, transacted_at, 0) < ?`,
-			profile, a.ID, win.From.Unix(), win.Through.Unix()); err != nil {
+			profile, a.ID, win.From.Unix(), win.Through.Unix())
+		if err != nil {
 			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			logx.Trace("cleared cached pending transactions before refresh", "account", a.ID, "rows", n)
 		}
 		_, err = tx.Exec(`INSERT INTO sync_state(profile, account_id, fetched_from, fetched_through) VALUES (?,?,?,?)
 			ON CONFLICT(profile, account_id) DO UPDATE SET
@@ -195,6 +201,7 @@ func (c *Cache) Store(profile string, accts []model.Account, txns []model.Transa
 			return err
 		}
 	}
+	slog.Debug("caching", "accounts", len(accts), "transactions", len(txns))
 	for _, t := range txns {
 		_, err := tx.Exec(`INSERT INTO transactions(profile, account_id, id, posted, transacted_at, amount, description, payee, memo, pending, raw, fetched_at)
 			VALUES (?,?,?,?,?,?,?,?,?,?,?,?)

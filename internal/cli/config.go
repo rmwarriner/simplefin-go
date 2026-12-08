@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -148,7 +149,6 @@ func newProfileCmd(g *globals) *cobra.Command {
 			return cfg.Save()
 		},
 	}
-	var yes bool
 	rm := &cobra.Command{
 		Use:   "rm NAME",
 		Short: "Delete a profile, its stored credentials and cached data",
@@ -161,8 +161,11 @@ func newProfileCmd(g *globals) *cobra.Command {
 				return err
 			}
 			defer a.Close()
-			if !yes {
-				ok, err := ui.Confirm(fmt.Sprintf("Delete profile %q, its credentials and cached data?", args[0]), "Your journals are not touched.", false)
+			{
+				if !ui.AssumeYes && !ui.Interactive() {
+					return errors.New("refusing to delete a profile without confirmation; re-run with -y")
+				}
+				ok, err := ui.Accept(fmt.Sprintf("Delete profile %q, its credentials and cached data?", args[0]), "Your journals are not touched.", false)
 				if err != nil {
 					return err
 				}
@@ -187,7 +190,6 @@ func newProfileCmd(g *globals) *cobra.Command {
 			return a.Save()
 		},
 	}
-	rm.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask for confirmation")
 	add := &cobra.Command{
 		Use:   "add NAME",
 		Short: "Create a profile and run setup for it",

@@ -6,6 +6,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -44,6 +45,7 @@ type Profile struct {
 	AutoRefresh      string `toml:"auto_refresh,omitempty"`       // refresh automatically when the cache is older than this ("4h", "off")
 	HistoryGuess     *bool  `toml:"history_guess,omitempty"`      // categorize from journal history
 	DailyRequestCap  int    `toml:"daily_request_cap,omitempty"`
+	Backups          *int   `toml:"backups,omitempty"` // journal backups to keep (0 = none)
 
 	QFX QFXSettings `toml:"qfx,omitempty"`
 
@@ -159,6 +161,7 @@ func (c *Config) Save() error {
 	if err := toml.NewEncoder(&sb).Encode(c); err != nil {
 		return err
 	}
+	slog.Debug("saving config", "path", c.path)
 	tmp := c.path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(sb.String()), 0o600); err != nil {
 		return err
@@ -219,6 +222,17 @@ func (p *Profile) Fuzzy() int          { return orInt(p.FuzzyDays, 4) }
 func (p *Profile) TransferWindow() int { return orInt(p.TransferDays, 4) }
 func (p *Profile) Overlap() int        { return orInt(p.OverlapDays, 7) }
 func (p *Profile) StartDays() int      { return orInt(p.DefaultStartDays, 90) }
+
+// DefaultBackups is how many journal backups are kept by default.
+const DefaultBackups = 10
+
+// BackupsToKeep is how many backup runs to keep; 0 means no backups.
+func (p *Profile) BackupsToKeep() int {
+	if p.Backups == nil {
+		return DefaultBackups
+	}
+	return *p.Backups
+}
 
 // RangeDays is the request window: SimpleFIN caps requests at 90 days and
 // recommends at most 45.
@@ -346,6 +360,16 @@ var keys = map[string]keyInfo{
 				return err
 			}
 			p.AutoRefresh = strings.TrimSpace(v)
+			return nil
+		}},
+	"backups": {"journal backups to keep, one per write, in the backups folder (0 = none)",
+		func(p *Profile) string { return strconv.Itoa(p.BackupsToKeep()) },
+		func(p *Profile, v string) error {
+			n, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil || n < 0 {
+				return fmt.Errorf("backups must be a non-negative number")
+			}
+			p.Backups = &n
 			return nil
 		}},
 	"daily_request_cap": intKey("refuse to exceed this many API requests per 24h", func(p *Profile) *int { return &p.DailyRequestCap }, (*Profile).RequestCap),

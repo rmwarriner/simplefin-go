@@ -22,8 +22,8 @@ import (
 )
 
 type syncOpts struct {
-	dryRun, yes, stdout, noFetch, refresh, force, noInteractive bool
-	output, since                                               string
+	dryRun, stdout, noFetch, refresh, force, noInteractive bool
+	output, since                                          string
 }
 
 func newSyncCmd(g *globals) *cobra.Command {
@@ -42,8 +42,8 @@ appends transactions that are not in it yet.
   • Contra accounts come from rules, transfer pairing (clearing account),
     journal history, then the account's simplefin-contra fallback.
 
-The diff is shown before anything is written; each changed file is backed
-up to FILE.bak.`,
+The diff is shown before anything is written, and the files are backed up
+first (see simplefin-go backup list).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := g.open(cmd, false)
 			if err != nil {
@@ -55,14 +55,13 @@ up to FILE.bak.`,
 	}
 	f := cmd.Flags()
 	f.BoolVarP(&o.dryRun, "dry-run", "n", false, "show what would change without writing")
-	f.BoolVarP(&o.yes, "yes", "y", false, "write without asking for confirmation")
 	f.BoolVar(&o.stdout, "stdout", false, "print new transactions instead of writing the journal")
 	f.StringVarP(&o.output, "output", "o", "", "append new transactions to this file instead of the configured target")
 	f.BoolVar(&o.noFetch, "no-fetch", false, "use cached data only")
 	f.BoolVar(&o.refresh, "refresh", false, "download even if the cache is fresh")
 	f.BoolVar(&o.force, "force", false, "exceed the daily request cap")
 	f.BoolVar(&o.noInteractive, "no-interactive", false, "never prompt; skip possible duplicates")
-	f.BoolVar(&showDiff, "show-diff", false, "print the diff even with --yes")
+	f.BoolVar(&showDiff, "show-diff", false, "print the diff even with -y")
 	f.StringVar(&o.since, "since", "", "only consider transactions from this date (YYYY-MM-DD or 30d)")
 	return cmd
 }
@@ -136,7 +135,9 @@ func runSync(cmd *cobra.Command, a *app.App, o *syncOpts) error {
 
 	// Resolve possible duplicates.
 	accepted := map[int]int{}
-	interactive := ui.Interactive() && !o.noInteractive && !o.stdout
+	// -y means no prompts at all; possible duplicates are then skipped and
+	// reported, never linked on a guess.
+	interactive := ui.Interactive() && !o.noInteractive && !o.stdout && !ui.AssumeYes
 	for i, f := range plan.Fuzzy {
 		if !interactive {
 			fmt.Fprintf(a.Err, "  skipped (possible duplicate): %s\n", describeTxn(f.Prepared))
@@ -193,7 +194,7 @@ func runSync(cmd *cobra.Command, a *app.App, o *syncOpts) error {
 	header := fmt.Sprintf("; simplefin-go sync %s", time.Now().Format("2006-01-02 15:04"))
 	written := plan.Apply(p, target, accepted, header)
 	addMissingAccounts(j, p, written, maps)
-	ok, err := confirmAndWrite(a, p, o.yes, o.dryRun, "Apply these changes to your journal?")
+	ok, err := confirmAndWrite(a, p, o.dryRun, "Apply these changes to your journal?")
 	if err != nil {
 		return err
 	}

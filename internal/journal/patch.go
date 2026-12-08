@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -162,9 +163,10 @@ func (p *Patch) Diff() string {
 // ErrChanged means a file changed on disk after the journal was loaded.
 var ErrChanged = errors.New("journal file changed on disk since it was read; re-run the command")
 
-// Write applies the patch: each changed file is backed up to FILE.bak and
-// replaced atomically.
-func (p *Patch) Write(backup bool) ([]string, error) {
+// Write applies the patch, replacing each changed file atomically. backup, if
+// not nil, is called once with every file about to change (after checking
+// that none changed on disk) and must save copies of them.
+func (p *Patch) Write(backup func(files []string) error) ([]string, error) {
 	res := p.Result()
 	var written []string
 	files := make([]string, 0, len(res))
@@ -190,19 +192,15 @@ func (p *Patch) Write(backup bool) ([]string, error) {
 			return nil, fmt.Errorf("%s: %w", f, ErrChanged)
 		}
 	}
+	if backup != nil {
+		if err := backup(files); err != nil {
+			return nil, fmt.Errorf("backup failed, nothing written: %w", err)
+		}
+	}
 	for _, f := range files {
 		mode := os.FileMode(0o644)
 		if st, err := os.Stat(f); err == nil {
 			mode = st.Mode().Perm()
-			if backup {
-				orig, err := os.ReadFile(f)
-				if err != nil {
-					return written, err
-				}
-				if err := os.WriteFile(f+".bak", orig, mode); err != nil {
-					return written, fmt.Errorf("writing backup: %w", err)
-				}
-			}
 		} else if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 			return written, err
 		}
@@ -215,6 +213,7 @@ func (p *Patch) Write(backup bool) ([]string, error) {
 			return written, err
 		}
 		written = append(written, f)
+		slog.Info("wrote file", "path", f)
 	}
 	return written, nil
 }

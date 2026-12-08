@@ -5,6 +5,7 @@ package credstore
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,16 +39,22 @@ func (s *Store) file(profile string) string {
 // Get returns the access URL and where it came from ("env", "keyring", "file").
 func (s *Store) Get(profile string) (string, string, error) {
 	if v := strings.TrimSpace(os.Getenv(EnvAccessURL)); v != "" {
+		slog.Debug("credentials from environment", "var", EnvAccessURL)
 		return v, "env", nil
 	}
 	if s.UseKeyring {
 		v, err := keyring.Get(service, profile)
 		if err == nil && v != "" {
+			slog.Debug("credentials from OS keychain", "profile", profile)
 			return v, "keyring", nil
+		}
+		if err != nil && !errors.Is(err, keyring.ErrNotFound) {
+			slog.Debug("keychain unavailable; trying the credential file", "err", err)
 		}
 	}
 	b, err := os.ReadFile(s.file(profile))
 	if err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		slog.Debug("credentials from file", "path", s.file(profile))
 		return strings.TrimSpace(string(b)), "file", nil
 	}
 	return "", "", ErrNotFound
@@ -57,10 +64,13 @@ func (s *Store) Get(profile string) (string, string, error) {
 // credential was stored.
 func (s *Store) Set(profile, accessURL string) (string, error) {
 	if s.UseKeyring {
-		if err := keyring.Set(service, profile, accessURL); err == nil {
+		err := keyring.Set(service, profile, accessURL)
+		if err == nil {
 			_ = os.Remove(s.file(profile))
+			slog.Info("stored credentials in the OS keychain", "profile", profile)
 			return "keyring", nil
 		}
+		slog.Info("keychain unavailable; storing credentials in a 0600 file", "err", err)
 	}
 	p := s.file(profile)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {

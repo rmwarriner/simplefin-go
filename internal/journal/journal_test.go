@@ -257,12 +257,20 @@ func TestPatchPreservesUntouched(t *testing.T) {
 	if got != want {
 		t.Fatalf("patched:\n%q\nwant:\n%q", got, want)
 	}
-	if _, err := p.Write(true); err != nil {
+	var backedUp []string
+	var bak []byte
+	if _, err := p.Write(func(files []string) error {
+		backedUp = files
+		bak, _ = os.ReadFile(root) // still the original when the hook runs
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	bak, _ := os.ReadFile(root + ".bak")
-	if string(bak) != content {
-		t.Errorf("backup differs from original")
+	if len(backedUp) != 1 || backedUp[0] != root || string(bak) != content {
+		t.Errorf("backup hook got %v, content changed=%v", backedUp, string(bak) != content)
+	}
+	if _, err := os.Stat(root + ".bak"); err == nil {
+		t.Error("no FILE.bak should be written next to the journal")
 	}
 	// The re-read journal sees the new metadata.
 	j2, err := Load(HLedger, root)
@@ -286,7 +294,7 @@ func TestPatchDetectsConcurrentEdit(t *testing.T) {
 	if err := os.WriteFile(root, []byte(beanAccounts+"; edited\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Write(true); err == nil || !strings.Contains(err.Error(), "changed on disk") {
+	if _, err := p.Write(nil); err == nil || !strings.Contains(err.Error(), "changed on disk") {
 		t.Fatalf("expected ErrChanged, got %v", err)
 	}
 }
@@ -324,7 +332,7 @@ func TestAppendCreatesFile(t *testing.T) {
 	if !strings.Contains(p.Diff(), "/dev/null") {
 		t.Errorf("diff should show a new file:\n%s", p.Diff())
 	}
-	if _, err := p.Write(true); err != nil {
+	if _, err := p.Write(nil); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(target)

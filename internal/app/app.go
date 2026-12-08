@@ -7,15 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
 
+	"github.com/rmwarriner/simplefin-go/internal/backup"
 	"github.com/rmwarriner/simplefin-go/internal/cache"
 	"github.com/rmwarriner/simplefin-go/internal/config"
 	"github.com/rmwarriner/simplefin-go/internal/credstore"
 	"github.com/rmwarriner/simplefin-go/internal/journal"
+	"github.com/rmwarriner/simplefin-go/internal/logx"
 	"github.com/rmwarriner/simplefin-go/internal/model"
 	"github.com/rmwarriner/simplefin-go/internal/pipeline"
 	"github.com/rmwarriner/simplefin-go/internal/simplefin"
@@ -51,6 +54,8 @@ func Open(profile string, create bool, out, errw io.Writer) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
+	slog.Info("profile", "name", name, "config", cfg.Path())
+	slog.Debug("cache", "path", filepath.Join(dir, "cache.db"))
 	return &App{Cfg: cfg, ProfileName: name, Profile: p, Creds: credstore.New(dir), Cache: c,
 		Client: simplefin.New(), Out: out, Err: errw, Now: time.Now}, nil
 }
@@ -72,6 +77,19 @@ func (a *App) AccessURL() (string, error) {
 }
 
 // HasJournal reports whether PTA syncing is configured.
+// Backups is the profile's backup store.
+func (a *App) Backups() (*backup.Store, error) {
+	dir, err := config.Dir()
+	if err != nil {
+		return nil, err
+	}
+	s := &backup.Store{Dir: filepath.Join(dir, "backups", a.ProfileName), Keep: a.Profile.BackupsToKeep(), Now: a.Now}
+	if a.Profile.Journal != "" {
+		s.Root = filepath.Dir(a.Profile.Journal)
+	}
+	return s, nil
+}
+
 func (a *App) HasJournal() bool { return a.Profile.Format != "" && a.Profile.Journal != "" }
 
 // LoadJournal parses the profile's journal. It returns nil (no error) when
@@ -86,6 +104,7 @@ func (a *App) LoadJournal() (*journal.Journal, error) {
 		return nil, err
 	}
 	if _, err := os.Stat(a.Profile.Journal); os.IsNotExist(err) {
+		slog.Info("journal does not exist yet; starting empty", "path", a.Profile.Journal)
 		return journal.Empty(f, a.Profile.Journal), nil
 	}
 	return journal.Load(f, a.Profile.Journal)
@@ -182,6 +201,7 @@ func (a *App) Fetch(ctx context.Context, opt FetchOptions) (*FetchResult, error)
 			s = defaultStart
 		}
 		need[id] = s
+		logx.Trace("history needed", "account", id, "from", s.Format("2006-01-02"), "cached_from", st.FetchedFrom.Format("2006-01-02"), "cached_through", st.FetchedThrough.Format("2006-01-02"))
 		if start.IsZero() || s.Before(start) {
 			start = s
 		}
@@ -214,13 +234,25 @@ func (a *App) Fetch(ctx context.Context, opt FetchOptions) (*FetchResult, error)
 		interval, on := a.Profile.AutoRefreshInterval()
 		stale := last.IsZero() || now.Sub(last) >= interval
 		if fresh && !stale {
+			slog.Info("cache is fresh; not downloading", "age", cached.CacheAge.Round(time.Minute), "auto_refresh", interval)
 			return cached, nil
 		}
 		if !on {
+			slog.Info("cache is stale but auto_refresh is off; using it", "age", cached.CacheAge.Round(time.Minute))
 			cached.Note = "automatic refresh is off (auto_refresh); run `simplefin-go fetch` to download new data"
 			return cached, nil
 		}
 		kind = cache.KindAuto
+		reason := "cache older than auto_refresh"
+		switch {
+		case last.IsZero():
+			reason = "nothing downloaded yet"
+		case !fresh:
+			reason = "history for a mapped account is not cached yet"
+		}
+		slog.Info("downloading automatically", "reason", reason, "age", now.Sub(last).Round(time.Minute))
+	} else {
+		slog.Info("downloading (requested)")
 	}
 
 	access, err := a.AccessURL()
@@ -252,6 +284,7 @@ func (a *App) Fetch(ctx context.Context, opt FetchOptions) (*FetchResult, error)
 			return nil, err
 		}
 		res.Requests++
+		slog.Info("requesting window", "from", chunkStart.Format("2006-01-02"), "to", chunkEnd.Format("2006-01-02"), "request", res.Requests)
 		resp, err := a.Client.Accounts(ctx, access, simplefin.Options{Start: chunkStart, End: chunkEnd, Pending: true})
 		if err != nil {
 			return res, err
@@ -266,6 +299,7 @@ func (a *App) Fetch(ctx context.Context, opt FetchOptions) (*FetchResult, error)
 		res.Transactions += len(resp.Transactions)
 		// Older history than the server keeps: stop instead of burning requests.
 		if chunk > 0 && len(resp.Transactions) == 0 {
+			slog.Debug("older window was empty; stopping", "before", chunkStart.Format("2006-01-02"))
 			break
 		}
 		chunkEnd = chunkStart

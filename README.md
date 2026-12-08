@@ -31,7 +31,7 @@ planned (see [docs/RELEASING.md](docs/RELEASING.md)).
 ```sh
 simplefin-go setup            # paste a setup token, pick your journal, map accounts
 simplefin-go sync --dry-run   # preview
-simplefin-go sync             # append to your journal (diff + confirm, FILE.bak kept)
+simplefin-go sync             # append to your journal (diff + confirm, backed up first)
 ```
 
 Exports:
@@ -146,6 +146,52 @@ simplefin-go config set auto_refresh 8h    # or 90m, 1h30m, off
 ```
 
 Export-only per-account settings: `account set Visa type=creditcard bank_id=… acct_id=…`.
+
+## Scripting and troubleshooting
+
+**`-y` / `--yes`** accepts every confirmation: writing journal changes, creating
+files, deleting a profile. It works before or after the subcommand
+(`simplefin-go -y sync`, `simplefin-go sync -y`). It doesn't answer the setup
+wizard's questions (pending, balance assertions, …), and it never links possible
+duplicates on a guess: with `-y`, those are skipped and reported. Without a
+terminal and without `-y`, anything that would write is refused. With `-y` the
+diff isn't printed; add `--show-diff` to `sync` to see it.
+
+**`-v`, `-vv`, `-vvv`** (or `-v -v -v`) log to stderr, so stdout stays clean for
+exports:
+
+| Flag | Level | What you see |
+|---|---|---|
+| (none) | WARN | Normal output only |
+| `-v` | INFO | Decisions: cache fresh or downloading and why, windows requested, files read and written |
+| `-vv` | DEBUG | Why each transaction is new, updated or a possible duplicate; account mappings; HTTP status and timing; credential source |
+| `-vvv` | TRACE | Everything: each transaction's categorization, transfer pairs, include resolution, the flags given, and **raw SimpleFIN responses (your financial data)** |
+
+Credentials are never logged at any level.
+
+## Backups
+
+Before every journal write (`sync`, `setup`, `account map/set/unmap`), the files
+about to change are copied into a timestamped folder in simplefin-go's config
+directory, never next to your journal:
+
+```
+~/Library/Application Support/simplefin-go/backups/<profile>/20261208-153000/
+```
+
+(`~/.config/simplefin-go/…` on Linux, `%AppData%\simplefin-go\…` on Windows.)
+Each folder holds every file that write changed, so a sync that touched an
+included file restores as one unit. The newest 10 are kept.
+
+```sh
+simplefin-go backup list              # newest first, with the command that made each
+simplefin-go backup restore           # undo the last write (asks first)
+simplefin-go backup restore 20261208-153000
+simplefin-go config set backups 30    # keep more; 0 turns backups off
+```
+
+A restore backs up the current files first, so it can be undone with another
+`backup restore`. Files the write created are removed on restore.
 
 ## Profiles
 

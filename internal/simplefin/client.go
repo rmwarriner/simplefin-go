@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/rmwarriner/simplefin-go/internal/logx"
 	"github.com/rmwarriner/simplefin-go/internal/model"
 )
 
@@ -68,6 +70,7 @@ func (c *Client) Claim(ctx context.Context, setupToken string) (string, error) {
 	}
 	req.Header.Set("Content-Length", "0")
 	req.Header.Set("User-Agent", c.UserAgent)
+	slog.Info("claiming setup token", "host", req.URL.Host) // never log the token or claim path
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("claiming setup token: %w", err)
@@ -219,6 +222,8 @@ func (c *Client) Accounts(ctx context.Context, accessURL string, opt Options) (*
 	}
 	req.Header.Set("User-Agent", c.UserAgent)
 	req.Header.Set("Accept", "application/json")
+	slog.Debug("HTTP request", "method", "GET", "url", u.String()) // u carries no credentials
+	began := time.Now()
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		// Never leak credentials through the error's URL.
@@ -233,6 +238,8 @@ func (c *Client) Accounts(ctx context.Context, accessURL string, opt Options) (*
 	if err != nil {
 		return nil, err
 	}
+	slog.Debug("HTTP response", "status", resp.StatusCode, "bytes", len(body), "took", time.Since(began))
+	logx.Trace("response body", "body", string(body))
 	switch {
 	case resp.StatusCode == http.StatusForbidden:
 		return nil, errors.New("access was denied (HTTP 403): the access URL may have been revoked; run `simplefin-go setup` with a new setup token")
@@ -244,6 +251,10 @@ func (c *Client) Accounts(ctx context.Context, accessURL string, opt Options) (*
 	out, err := Decode(body)
 	if err != nil {
 		return nil, err
+	}
+	slog.Debug("decoded response", "accounts", len(out.Accounts), "transactions", len(out.Transactions), "messages", len(out.Errors))
+	for _, m := range out.Errors {
+		slog.Info("SimpleFIN message", "msg", m)
 	}
 	return out, nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"regexp"
 	"sort"
@@ -163,6 +164,7 @@ func runExport(cmd *cobra.Command, a *app.App, o *exportOpts) error {
 		defer func() { _ = file.Close() }() // no-op after the checked Close below
 		w = file
 	}
+	slog.Info("exporting", "format", format, "accounts", len(accts), "transactions", len(filtered), "pending", o.pending)
 	bw := bufio.NewWriter(w)
 	data := &export.Data{Accounts: accountInfos(a.Profile, accts, maps), Transactions: filtered,
 		Start: since, End: until, DateField: o.dateField, PayeeField: o.payeeField}
