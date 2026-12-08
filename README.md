@@ -164,6 +164,8 @@ make lint
 make build
 ```
 
+Releases are cut by pushing a `v*` tag. See [docs/RELEASING.md](docs/RELEASING.md).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
