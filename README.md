@@ -133,6 +133,15 @@ simplefin-go config set target ~/finances/imports.beancount
 simplefin-go config set qfx.intu_bid 3000
 ```
 
+Commands that need data (`sync`, `export`, `balances`) download automatically
+when the cache is older than `auto_refresh`, which defaults to `4h` (at most about
+6 automatic downloads a day, well within SimpleFIN's ~24). Pass `--refresh` or
+run `simplefin-go fetch` to download right away.
+
+```sh
+simplefin-go config set auto_refresh 8h    # or 90m, 1h30m, off
+```
+
 Export-only per-account settings: `account set Visa type=creditcard bank_id=… acct_id=…`.
 
 ## Profiles

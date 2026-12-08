@@ -101,7 +101,7 @@ func runExport(cmd *cobra.Command, a *app.App, o *exportOpts) error {
 				return err
 			}
 			fmt.Fprintln(a.Err, "warning:", err, "— using cached data")
-		} else if !r.FromCache {
+		} else if !r.FromCache || r.Note != "" {
 			printFetch(a, r)
 		}
 	}

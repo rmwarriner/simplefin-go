@@ -328,6 +328,55 @@ func TestRequestBudget(t *testing.T) {
 	e.must("fetch", "--force")
 }
 
+func TestAutoRefresh(t *testing.T) {
+	e := newEnv(t)
+	seed(e.srv)
+	e.must("setup", "--token", e.srv.SetupToken(), "--format", "none", "--skip-mapping")
+	n := e.srv.RequestCount()
+
+	// Default 4h: a fresh cache is used as is.
+	_, stderr, err := e.run("export", "-f", "csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.srv.RequestCount(); got != n {
+		t.Fatalf("fresh cache should not be refreshed: %d requests, want %d\n%s", got, n, stderr)
+	}
+	if out := e.must("status"); !strings.Contains(out, "older than 4h") {
+		t.Errorf("status should show the auto-refresh interval:\n%s", out)
+	}
+
+	// A stale cache is refreshed automatically.
+	e.must("config", "set", "auto_refresh", "1ms")
+	time.Sleep(5 * time.Millisecond)
+	_, stderr, err = e.run("balances")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.srv.RequestCount(); got != n+1 {
+		t.Fatalf("stale cache should be refreshed once: %d requests, want %d\n%s", got, n+1, stderr)
+	}
+	if !strings.Contains(stderr, "automatically (cache was older than 1ms)") {
+		t.Errorf("expected an automatic-refresh message:\n%s", stderr)
+	}
+
+	// off: never refresh automatically, and say so.
+	e.must("config", "set", "auto_refresh", "off")
+	time.Sleep(5 * time.Millisecond)
+	_, stderr, _ = e.run("balances")
+	if got := e.srv.RequestCount(); got != n+1 {
+		t.Fatalf("auto_refresh off should not download: %d requests", got)
+	}
+	if !strings.Contains(stderr, "automatic refresh is off") {
+		t.Errorf("expected an off note:\n%s", stderr)
+	}
+	// An explicit fetch still works.
+	e.must("fetch")
+	if got := e.srv.RequestCount(); got != n+2 {
+		t.Fatalf("fetch should download: %d requests", got)
+	}
+}
+
 func TestSetupWritesIncludeForSeparateTarget(t *testing.T) {
 	e := newEnv(t)
 	seed(e.srv)

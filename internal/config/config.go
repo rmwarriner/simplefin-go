@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -40,7 +41,7 @@ type Profile struct {
 	OverlapDays      int    `toml:"overlap_days,omitempty"`       // re-fetch overlap after the last sync
 	DefaultStartDays int    `toml:"default_start_days,omitempty"` // history to pull when no open date is known
 	MaxRangeDays     int    `toml:"max_range_days,omitempty"`     // max days per API request
-	CacheTTLMinutes  int    `toml:"cache_ttl_minutes,omitempty"`  // auto-refresh when the cache is older
+	AutoRefresh      string `toml:"auto_refresh,omitempty"`       // refresh automatically when the cache is older than this ("4h", "off")
 	HistoryGuess     *bool  `toml:"history_guess,omitempty"`      // categorize from journal history
 	DailyRequestCap  int    `toml:"daily_request_cap,omitempty"`
 
@@ -222,7 +223,6 @@ func (p *Profile) StartDays() int      { return orInt(p.DefaultStartDays, 90) }
 // RangeDays is the request window: SimpleFIN caps requests at 90 days and
 // recommends at most 45.
 func (p *Profile) RangeDays() int   { return orInt(p.MaxRangeDays, 45) }
-func (p *Profile) TTLMinutes() int  { return orInt(p.CacheTTLMinutes, 240) }
 func (p *Profile) RequestCap() int  { return orInt(p.DailyRequestCap, 24) }
 func (p *Profile) UseHistory() bool { return p.HistoryGuess == nil || *p.HistoryGuess }
 
@@ -237,6 +237,40 @@ func orInt(v, d int) int {
 		return d
 	}
 	return v
+}
+
+// DefaultAutoRefresh is how old the cache may get before commands refresh it.
+const DefaultAutoRefresh = 4 * time.Hour
+
+// ParseAutoRefresh parses an auto_refresh value. ok is false for "off".
+func ParseAutoRefresh(v string) (d time.Duration, ok bool, err error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "":
+		return DefaultAutoRefresh, true, nil
+	case "off", "never", "false", "0", "no":
+		return 0, false, nil
+	}
+	d, err = time.ParseDuration(strings.TrimSpace(v))
+	if err != nil {
+		// Bare numbers mean hours.
+		if h, err2 := strconv.ParseFloat(strings.TrimSpace(v), 64); err2 == nil {
+			d, err = time.Duration(h*float64(time.Hour)), nil
+		}
+	}
+	if err != nil || d <= 0 {
+		return 0, false, fmt.Errorf("auto_refresh must be a duration like 4h, 90m or 1h30m, or off")
+	}
+	return d, true, nil
+}
+
+// AutoRefreshInterval is the effective auto-refresh age; ok is false when
+// automatic refresh is off.
+func (p *Profile) AutoRefreshInterval() (time.Duration, bool) {
+	d, ok, err := ParseAutoRefresh(p.AutoRefresh)
+	if err != nil {
+		return DefaultAutoRefresh, true
+	}
+	return d, ok
 }
 
 // Settable profile keys for `config set`.
@@ -299,8 +333,22 @@ var keys = map[string]keyInfo{
 	"overlap_days":       intKey("days re-fetched before the last sync", func(p *Profile) *int { return &p.OverlapDays }, (*Profile).Overlap),
 	"default_start_days": intKey("history (days) to fetch when no open date is known", func(p *Profile) *int { return &p.DefaultStartDays }, (*Profile).StartDays),
 	"max_range_days":     intKey("maximum days per API request", func(p *Profile) *int { return &p.MaxRangeDays }, (*Profile).RangeDays),
-	"cache_ttl_minutes":  intKey("refresh automatically when the cache is older than this", func(p *Profile) *int { return &p.CacheTTLMinutes }, (*Profile).TTLMinutes),
-	"daily_request_cap":  intKey("refuse to exceed this many API requests per 24h", func(p *Profile) *int { return &p.DailyRequestCap }, (*Profile).RequestCap),
+	"auto_refresh": {"refresh automatically when the cache is older than this (e.g. 4h, 90m, off)",
+		func(p *Profile) string {
+			d, ok := p.AutoRefreshInterval()
+			if !ok {
+				return "off"
+			}
+			return FormatDuration(d)
+		},
+		func(p *Profile, v string) error {
+			if _, _, err := ParseAutoRefresh(v); err != nil {
+				return err
+			}
+			p.AutoRefresh = strings.TrimSpace(v)
+			return nil
+		}},
+	"daily_request_cap": intKey("refuse to exceed this many API requests per 24h", func(p *Profile) *int { return &p.DailyRequestCap }, (*Profile).RequestCap),
 	"history_guess": {"guess contra accounts from journal history (true/false)",
 		func(p *Profile) string { return strconv.FormatBool(p.UseHistory()) },
 		func(p *Profile, v string) error {
@@ -314,6 +362,18 @@ var keys = map[string]keyInfo{
 	"qfx.intu_bid": strKey("Quicken INTU.BID for QFX export", func(p *Profile) *string { return &p.QFX.IntuBID }, func(p *Profile) string { return p.QFX.IntuBID }, nil),
 	"qfx.org":      strKey("OFX/QFX <ORG> value", func(p *Profile) *string { return &p.QFX.Org }, func(p *Profile) string { return p.QFX.Org }, nil),
 	"qfx.fid":      strKey("OFX/QFX <FID> value", func(p *Profile) *string { return &p.QFX.FID }, func(p *Profile) string { return p.QFX.FID }, nil),
+}
+
+// FormatDuration renders 4h0m0s as 4h and 1h30m0s as 1h30m.
+func FormatDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // Keys lists settable profile keys with help text.

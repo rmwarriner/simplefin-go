@@ -83,6 +83,13 @@ func fromUnix(n sql.NullInt64) time.Time {
 	return time.Unix(n.Int64, 0)
 }
 
+// Request kinds: manual requests were asked for (fetch, --refresh, setup);
+// automatic ones happen because the cache was stale.
+const (
+	KindManual = "manual"
+	KindAuto   = "auto"
+)
+
 // RecordRequest logs an API request for the daily budget.
 func (c *Cache) RecordRequest(profile, kind string) error {
 	_, err := c.db.Exec(`INSERT INTO requests(profile, at, kind) VALUES (?, ?, ?)`, profile, time.Now().Unix(), kind)
@@ -99,7 +106,7 @@ func (c *Cache) RequestsSince(profile string, t time.Time) (int, error) {
 // LastRequest returns the time of the most recent API request.
 func (c *Cache) LastRequest(profile string) (time.Time, error) {
 	var n sql.NullInt64
-	err := c.db.QueryRow(`SELECT MAX(at) FROM requests WHERE profile = ? AND kind = 'accounts'`, profile).Scan(&n)
+	err := c.db.QueryRow(`SELECT MAX(at) FROM requests WHERE profile = ?`, profile).Scan(&n)
 	return fromUnix(n), err
 }
 

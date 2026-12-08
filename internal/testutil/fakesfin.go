@@ -81,6 +81,13 @@ func (s *Server) Update(f func(s *Server)) {
 	f(s)
 }
 
+// RequestCount returns how many /accounts requests were served.
+func (s *Server) RequestCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.Requests)
+}
+
 // Account returns an account by ID.
 func (s *Server) Account(id string) *Account {
 	for _, a := range s.Accounts {

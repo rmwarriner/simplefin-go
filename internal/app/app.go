@@ -106,7 +106,7 @@ func (a *App) Mappings(j *journal.Journal) (map[string]*pipeline.Mapping, []mode
 
 // FetchOptions control Fetch.
 type FetchOptions struct {
-	Refresh bool      // ignore the cache TTL
+	Refresh bool      // download now, ignoring auto_refresh (a manual request)
 	Force   bool      // exceed the daily request cap
 	Start   time.Time // override the computed start date
 	Journal *journal.Journal
@@ -118,6 +118,9 @@ type FetchResult struct {
 	Accounts     int
 	Transactions int
 	FromCache    bool
+	Auto         bool   // the download was automatic (cache older than auto_refresh)
+	Note         string // why cached data was used, when that may surprise
+	CacheAge     time.Duration
 	Start, End   time.Time
 	Messages     []string
 }
@@ -201,16 +204,30 @@ func (a *App) Fetch(ctx context.Context, opt FetchOptions) (*FetchResult, error)
 	if err != nil {
 		return nil, err
 	}
-	ttl := time.Duration(a.Profile.TTLMinutes()) * time.Minute
-	if !opt.Refresh && fresh && !last.IsZero() && now.Sub(last) < ttl {
-		return &FetchResult{FromCache: true, Start: start}, nil
+	manual := opt.Refresh || !opt.Start.IsZero()
+	kind := cache.KindManual
+	if !manual {
+		cached := &FetchResult{FromCache: true, Start: start}
+		if !last.IsZero() {
+			cached.CacheAge = now.Sub(last)
+		}
+		interval, on := a.Profile.AutoRefreshInterval()
+		stale := last.IsZero() || now.Sub(last) >= interval
+		if fresh && !stale {
+			return cached, nil
+		}
+		if !on {
+			cached.Note = "automatic refresh is off (auto_refresh); run `simplefin-go fetch` to download new data"
+			return cached, nil
+		}
+		kind = cache.KindAuto
 	}
 
 	access, err := a.AccessURL()
 	if err != nil {
 		return nil, err
 	}
-	res := &FetchResult{Start: start, End: end}
+	res := &FetchResult{Start: start, End: end, Auto: kind == cache.KindAuto}
 	rangeDays := a.Profile.RangeDays()
 	chunkEnd := end
 	var allMsgs []string
@@ -231,7 +248,7 @@ func (a *App) Fetch(ctx context.Context, opt FetchOptions) (*FetchResult, error)
 			fmt.Fprintf(a.Err, "warning: stopping early at %s: %v\n", chunkEnd.Format("2006-01-02"), ErrBudget)
 			break
 		}
-		if err := a.Cache.RecordRequest(a.ProfileName, "accounts"); err != nil {
+		if err := a.Cache.RecordRequest(a.ProfileName, kind); err != nil {
 			return nil, err
 		}
 		res.Requests++

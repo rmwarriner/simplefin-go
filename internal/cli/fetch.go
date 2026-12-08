@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rmwarriner/simplefin-go/internal/app"
+	"github.com/rmwarriner/simplefin-go/internal/config"
 	"github.com/rmwarriner/simplefin-go/internal/simplefin"
 )
 
@@ -42,15 +43,47 @@ func parseDateFlag(s string) (time.Time, error) {
 
 func printFetch(a *app.App, r *app.FetchResult) {
 	if r.FromCache {
-		fmt.Fprintln(a.Err, "Using cached data (fresh enough; pass --refresh to force a download).")
+		age := "never downloaded"
+		if r.CacheAge > 0 {
+			age = "downloaded " + roundAge(r.CacheAge) + " ago"
+		}
+		if r.Note != "" {
+			fmt.Fprintf(a.Err, "Using cached data (%s): %s.\n", age, r.Note)
+		} else {
+			fmt.Fprintf(a.Err, "Using cached data (%s; pass --refresh to download now).\n", age)
+		}
 		return
 	}
 	used, capN, _ := a.Budget()
-	fmt.Fprintf(a.Err, "Fetched %d accounts, %d transactions from %s in %d request(s) [%d/%d requests used in the last 24h].\n",
-		r.Accounts, r.Transactions, r.Start.Format("2006-01-02"), r.Requests, used, capN)
+	how := ""
+	if r.Auto {
+		if d, on := a.Profile.AutoRefreshInterval(); on {
+			how = " automatically (cache was older than " + config.FormatDuration(d) + ")"
+		}
+	}
+	fmt.Fprintf(a.Err, "Fetched %d accounts, %d transactions from %s in %d request(s)%s [%d/%d requests used in the last 24h].\n",
+		r.Accounts, r.Transactions, r.Start.Format("2006-01-02"), r.Requests, how, used, capN)
 	for _, m := range r.Messages {
 		fmt.Fprintln(a.Err, "SimpleFIN:", m)
 	}
+}
+
+// roundAge renders a duration as e.g. "3h12m" or "45m".
+func roundAge(d time.Duration) string {
+	if d < time.Minute {
+		return "just now"
+	}
+	d = d.Round(time.Minute)
+	h, m := int(d.Hours()), int(d.Minutes())%60
+	switch {
+	case h >= 48:
+		return fmt.Sprintf("%dd", h/24)
+	case h > 0 && m > 0:
+		return fmt.Sprintf("%dh%dm", h, m)
+	case h > 0:
+		return fmt.Sprintf("%dh", h)
+	}
+	return fmt.Sprintf("%dm", m)
 }
 
 func newFetchCmd(g *globals) *cobra.Command {
@@ -60,10 +93,12 @@ func newFetchCmd(g *globals) *cobra.Command {
 		Use:   "fetch",
 		Short: "Download new data from SimpleFIN into the local cache",
 		Long: `Download accounts and transactions into the local cache. Other commands
-fetch automatically when the cache is stale; use this to force it.
+download automatically when the cache is older than auto_refresh (default
+4h, so at most about 6 automatic downloads a day). Use this command to
+download now.
 
-SimpleFIN allows about 24 requests per day. Requests are counted, and
-fetch refuses to exceed daily_request_cap unless --force is given.`,
+SimpleFIN allows about 24 requests per day. Every request is counted, and
+nothing exceeds daily_request_cap unless --force is given.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := g.open(cmd, false)
 			if err != nil {
@@ -111,7 +146,7 @@ func newBalancesCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if !r.FromCache {
+			if !r.FromCache || r.Note != "" {
 				printFetch(a, r)
 			}
 			maps, accts, err := a.Mappings(j)
@@ -170,10 +205,15 @@ func newStatusCmd(g *globals) *cobra.Command {
 			last, _ := a.Cache.LastRequest(a.ProfileName)
 			lastS := "never"
 			if !last.IsZero() {
-				lastS = last.Local().Format("2006-01-02 15:04") + " (" + time.Since(last).Round(time.Minute).String() + " ago)"
+				lastS = last.Local().Format("2006-01-02 15:04") + " (" + roundAge(time.Since(last)) + " ago)"
 			}
 			fmt.Fprintf(out, "Last fetch:   %s\n", lastS)
 			fmt.Fprintf(out, "Requests:     %d/%d in the last 24h\n", used, capN)
+			if d, on := a.Profile.AutoRefreshInterval(); on {
+				fmt.Fprintf(out, "Auto-refresh: when the cache is older than %s\n", config.FormatDuration(d))
+			} else {
+				fmt.Fprintf(out, "Auto-refresh: off (run `simplefin-go fetch` to download)\n")
+			}
 			msgs, _ := a.Cache.Messages(a.ProfileName)
 			for _, m := range msgs {
 				fmt.Fprintf(out, "SimpleFIN:    %s\n", m)

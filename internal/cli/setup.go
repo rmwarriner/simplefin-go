@@ -120,7 +120,12 @@ func runSetup(cmd *cobra.Command, a *app.App, o *setupOpts) error {
 	if err != nil {
 		return fmt.Errorf("reading journal: %w", err)
 	}
-	r, err := a.Fetch(cmd.Context(), app.FetchOptions{Journal: j, Refresh: needToken})
+	// Setup's first download is something the user asked for, not automatic.
+	last, err := a.Cache.LastRequest(a.ProfileName)
+	if err != nil {
+		return err
+	}
+	r, err := a.Fetch(cmd.Context(), app.FetchOptions{Journal: j, Refresh: needToken || last.IsZero()})
 	if err != nil {
 		return err
 	}
